@@ -1,3 +1,6 @@
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Reqviora.Application.Common.Interfaces;
 using Reqviora.Application.Features.Authentication.Interfaces;
@@ -11,12 +14,26 @@ namespace Reqviora.Infrastructure;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services) => services
-        .AddSingleton<IUserRepository, UserRepository>()
-        .AddSingleton<IProjectRepository, ProjectRepository>()
-        .AddScoped<IUnitOfWork, UnitOfWork>()
-        .AddScoped<ITokenService, JwtTokenService>()
-        .AddScoped<IEmailService, EmailService>()
-        .AddScoped<IFileStorageService, FileStorageService>()
-        .AddScoped<IAIService, AIService>();
+    public static IServiceCollection AddInfrastructure(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        var connectionString =
+            configuration.GetConnectionString("DefaultConnection")
+            ?? throw new InvalidOperationException(
+                "Connection string 'DefaultConnection' not found.");
+
+        services.AddDbContext<ReqvioraDbContext>(options =>
+            options.UseSqlServer(connectionString));
+
+        services.AddSingleton<IUserRepository, UserRepository>();
+        services.AddSingleton<IProjectRepository, ProjectRepository>();
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<ITokenService, JwtTokenService>();
+        services.AddScoped<IEmailService, EmailService>();
+        services.AddScoped<IFileStorageService, FileStorageService>();
+        services.AddScoped<IAIService, AIService>();
+
+        return services;
+    }
 }
