@@ -112,6 +112,9 @@ public static class DependencyInjection
             // Rashmina - Blueprint Version History (Task 6)
             .AddScoped<BlueprintVersionService>()
 
+            // Rashmina - Validation Runs & Findings (Task 7)
+            .AddScoped<ValidationRunService>()
+
             // Existing Team Services
             .AddScoped<ITokenService, JwtTokenService>()
             .AddScoped<IEmailService, EmailService>()

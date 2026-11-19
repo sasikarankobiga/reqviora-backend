@@ -13,7 +13,8 @@ public sealed class ReqvioraDbContext(
     // Rashmina - Blueprint Version History (Task 6)
     public DbSet<BlueprintVersion> BlueprintVersions
         => Set<BlueprintVersion>();
-
+    public DbSet<ValidationRun> ValidationRuns => Set<ValidationRun>();
+    public DbSet<ValidationFinding> ValidationFindings => Set<ValidationFinding>();
     public DbSet<Component> Components => Set<Component>();
     public DbSet<Feature> Features => Set<Feature>();
     public DbSet<NavigationRoute> NavigationRoutes => Set<NavigationRoute>();
@@ -332,6 +333,65 @@ public sealed class ReqvioraDbContext(
             entity.HasOne<Blueprint>()
                 .WithMany()
                 .HasForeignKey(version => version.BlueprintId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+
+        // Rashmina - Validation Runs (Task 7)
+        modelBuilder.Entity<ValidationRun>(entity =>
+        {
+            entity.HasKey(run => run.Id);
+
+            entity.Property(run => run.Status)
+                .HasMaxLength(30)
+                .IsRequired();
+
+            entity.Property(run => run.StartedAtUtc)
+                .IsRequired();
+
+            entity.Property(run => run.CompletedAtUtc);
+
+            entity.HasIndex(run => run.ProjectId);
+
+            entity.HasOne<Project>()
+                .WithMany()
+                .HasForeignKey(run => run.ProjectId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne<BlueprintVersion>()
+                .WithMany()
+                .HasForeignKey(run => run.BlueprintVersionId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Rashmina - Validation Findings (Task 7)
+        modelBuilder.Entity<ValidationFinding>(entity =>
+        {
+            entity.HasKey(finding => finding.Id);
+
+            entity.Property(finding => finding.RuleCode)
+                .HasMaxLength(50)
+                .IsRequired();
+
+            entity.Property(finding => finding.Severity)
+                .HasMaxLength(20)
+                .IsRequired();
+
+            entity.Property(finding => finding.Message)
+                .HasMaxLength(2000)
+                .IsRequired();
+
+            entity.Property(finding => finding.TargetPath)
+                .HasMaxLength(1000);
+
+            entity.Property(finding => finding.CreatedAtUtc)
+                .IsRequired();
+
+            entity.HasIndex(finding => finding.ValidationRunId);
+
+            entity.HasOne<ValidationRun>()
+                .WithMany()
+                .HasForeignKey(finding => finding.ValidationRunId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
