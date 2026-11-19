@@ -114,7 +114,8 @@ public static class DependencyInjection
 
             // Rashmina - Validation Runs & Findings (Task 7)
             .AddScoped<ValidationRunService>()
-
+            // Rashmina - Approved Revision Snapshot (Task 8)
+            .AddScoped<ApprovedRevisionService>()
             // Existing Team Services
             .AddScoped<ITokenService, JwtTokenService>()
             .AddScoped<IEmailService, EmailService>()

@@ -8,6 +8,9 @@ public sealed class ReqvioraDbContext(
     DbContextOptions<ReqvioraDbContext> options) : DbContext(options)
 {
     public DbSet<Approval> Approvals => Set<Approval>();
+    // Rashmina - Approved Revision Snapshot (Task 8)
+    public DbSet<ApprovedRevision> ApprovedRevisions
+        => Set<ApprovedRevision>();
     public DbSet<Blueprint> Blueprints => Set<Blueprint>();
 
     // Rashmina - Blueprint Version History (Task 6)
@@ -395,6 +398,40 @@ public sealed class ReqvioraDbContext(
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+        // Rashmina - Approved Revision Snapshot (Task 8)
+        modelBuilder.Entity<ApprovedRevision>(entity =>
+        {
+            entity.HasKey(revision => revision.Id);
+
+            // One Approval can have only one snapshot
+            entity.HasIndex(revision => revision.ApprovalId)
+                .IsUnique();
+
+            entity.Property(revision => revision.SnapshotJson)
+                .IsRequired();
+
+            entity.Property(revision => revision.ApprovedAtUtc)
+                .IsRequired();
+
+            // Project relationship
+            entity.HasOne<Project>()
+                .WithMany()
+                .HasForeignKey(revision => revision.ProjectId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Blueprint Version relationship
+            entity.HasOne<BlueprintVersion>()
+                .WithMany()
+                .HasForeignKey(revision => revision.BlueprintVersionId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Approval relationship
+            entity.HasOne<Approval>()
+                .WithMany()
+                .HasForeignKey(revision => revision.ApprovalId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         // Existing Team Configurations
         modelBuilder.Entity<Approval>()
             .Property(approval => approval.Status)
@@ -442,4 +479,51 @@ public sealed class ReqvioraDbContext(
             .HasMaxLength(200)
             .IsRequired();
     }
+
+    // Task 8 - Protect Approved Revision Snapshots
+    private void PreventApprovedRevisionChanges()
+    {
+        var modifiedSnapshots = ChangeTracker
+            .Entries<ApprovedRevision>()
+            .Where(entry =>
+                entry.State == EntityState.Modified ||
+                entry.State == EntityState.Deleted)
+            .ToList();
+
+        if (modifiedSnapshots.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "Approved revision snapshots cannot be modified or deleted.");
+        }
+    }
+
+    public override int SaveChanges()
+    {
+        PreventApprovedRevisionChanges();
+        return base.SaveChanges();
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        PreventApprovedRevisionChanges();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        PreventApprovedRevisionChanges();
+        return base.SaveChangesAsync(cancellationToken);
+    }
+
+    public override Task<int> SaveChangesAsync(
+        bool acceptAllChangesOnSuccess,
+        CancellationToken cancellationToken = default)
+    {
+        PreventApprovedRevisionChanges();
+        return base.SaveChangesAsync(
+            acceptAllChangesOnSuccess,
+            cancellationToken);
+    }
+
 }
