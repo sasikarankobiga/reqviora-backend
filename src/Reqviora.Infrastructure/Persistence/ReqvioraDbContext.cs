@@ -33,7 +33,9 @@ public sealed class ReqvioraDbContext(
     public DbSet<Workspace> Workspaces => Set<Workspace>();
     public DbSet<ProjectMember> ProjectMembers => Set<ProjectMember>();
     public DbSet<ProjectDraft> ProjectDrafts => Set<ProjectDraft>();
-
+    // Rashmina - Draft Revision History (Task 9)
+    public DbSet<DesignDraftVersion> DesignDraftVersions
+        => Set<DesignDraftVersion>();
     // Rashmina - Requirement Traceability (Task 4)
     public DbSet<RequirementFeature> RequirementFeatures
         => Set<RequirementFeature>();
@@ -429,6 +431,48 @@ public sealed class ReqvioraDbContext(
             entity.HasOne<Approval>()
                 .WithMany()
                 .HasForeignKey(revision => revision.ApprovalId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Rashmina - Draft Revision History (Task 9)
+        modelBuilder.Entity<DesignDraftVersion>(entity =>
+        {
+            entity.HasKey(version => version.Id);
+
+            // Prevent duplicate version numbers per draft
+            entity.HasIndex(version => new
+            {
+                version.ProjectDraftId,
+                version.Version
+            }).IsUnique();
+
+            entity.Property(version => version.Version)
+                .IsRequired();
+
+            entity.Property(version => version.DraftJson)
+                .IsRequired();
+
+            entity.Property(version => version.BlueprintJson);
+
+            entity.Property(version => version.SavedAt)
+                .IsRequired();
+
+            // Relationship with Project Draft
+            entity.HasOne<ProjectDraft>()
+                .WithMany()
+                .HasForeignKey(version => version.ProjectDraftId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Relationship with Project
+            entity.HasOne<Project>()
+                .WithMany()
+                .HasForeignKey(version => version.ProjectId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Reference to previous revision
+            entity.HasOne<DesignDraftVersion>()
+                .WithMany()
+                .HasForeignKey(version => version.BasedOnRevisionId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
