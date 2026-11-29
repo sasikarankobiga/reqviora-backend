@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using Reqviora.Application.Common.Interfaces;
 using Reqviora.Application.Features.Authentication.Interfaces;
@@ -38,8 +39,18 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IHostEnvironment environment)
     {
+        const string workerOptOutKey = "Development:DisableBackgroundWorkers";
+        var disableBackgroundWorkers = false;
+        if (environment.IsDevelopment() &&
+            configuration[workerOptOutKey] is { } workerOptOut &&
+            !bool.TryParse(workerOptOut, out disableBackgroundWorkers))
+        {
+            throw new InvalidOperationException($"'{workerOptOutKey}' must be true or false.");
+        }
+
         var connectionString = configuration.GetConnectionString("ReqvioraDatabase");
         if (string.IsNullOrWhiteSpace(connectionString))
         {
@@ -271,8 +282,11 @@ public static class DependencyInjection
         services.AddSingleton<AiWorkerSignal>();
         services.AddScoped<IAiQueueMonitoring, AiQueueMonitoring>();
         services.AddScoped<IAIJobQueue, PersistentAiJobService>();
-        services.AddHostedService<AiJobWorker>();
-        services.AddHostedService<RetentionWorker>();
+        if (!disableBackgroundWorkers)
+        {
+            services.AddHostedService<AiJobWorker>();
+            services.AddHostedService<RetentionWorker>();
+        }
 
         return services
             .AddScoped<IUserRepository, UserRepository>()
