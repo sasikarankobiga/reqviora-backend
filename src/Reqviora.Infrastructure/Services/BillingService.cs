@@ -209,15 +209,37 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
         {
             refund = new PaymentRefund { PaymentOrderId = order.Id, AmountMinor = order.AmountMinor,
                 Currency = order.Currency, Reason = reason, RequestedBy = administratorId, RequestedAt = now };
+            refund.Status = "Processing";
             db.PaymentRefunds.Add(refund);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                db.Entry(refund).State = EntityState.Detached;
+                var concurrent = await db.PaymentRefunds.AsNoTracking()
+                    .SingleOrDefaultAsync(x => x.PaymentOrderId == order.Id, ct);
+                if (concurrent is not null)
+                    throw new InvalidOperationException("A refund is already being processed.");
+                throw;
+            }
         }
         else
         {
-            refund.Reason = reason; refund.RequestedBy = administratorId; refund.RequestedAt = now;
-            refund.CompletedAt = null; refund.ProviderRefundId = null;
+            var claimed = await db.PaymentRefunds
+                .Where(x => x.Id == refund.Id && x.Status == "Failed")
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(x => x.Status, "Processing")
+                    .SetProperty(x => x.Reason, reason)
+                    .SetProperty(x => x.RequestedBy, administratorId)
+                    .SetProperty(x => x.RequestedAt, now)
+                    .SetProperty(x => x.CompletedAt, (DateTimeOffset?)null)
+                    .SetProperty(x => x.ProviderRefundId, (string?)null), ct);
+            if (claimed != 1)
+                throw new InvalidOperationException("A refund is already being processed.");
+            await db.Entry(refund).ReloadAsync(ct);
         }
-        refund.Status = "Processing";
-        await db.SaveChangesAsync(ct);
         string providerRefundId;
         try
         {
