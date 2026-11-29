@@ -343,7 +343,7 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
         minor = 0;
         return decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount) &&
             amount > 0 && decimal.Round(amount, 2) == amount &&
-            decimal.Truncate(amount * 100) <= long.MaxValue && (minor = (long)(amount * 100)) > 0;
+            amount <= long.MaxValue / 100m && (minor = (long)(amount * 100)) > 0;
     }
     private static string Status(string code) => code switch { "2" => PaymentStatuses.Succeeded,
         "0" => PaymentStatuses.Processing, "-1" => PaymentStatuses.Cancelled, "-2" => PaymentStatuses.Failed,

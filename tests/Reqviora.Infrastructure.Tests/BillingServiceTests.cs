@@ -10,6 +10,19 @@ namespace Reqviora.Infrastructure.Tests;
 
 public sealed class BillingServiceTests
 {
+    [Fact]
+    public async Task Oversized_callback_amount_is_rejected_without_overflow_or_state_changes()
+    {
+        await using var fixture = await BillingFixture.CreateAsync();
+        var checkout = await fixture.Service.CreateCheckoutAsync(fixture.Project.Id, fixture.Owner.Id, Contact(), default);
+        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.ProcessNotificationAsync(
+            fixture.Notification(checkout.OrderId, "PAY-OVERFLOW", "79228162514264337593543950335", "2"), default));
+
+        Assert.Equal(PaymentStatuses.Pending, (await fixture.Db.PaymentOrders.AsNoTracking().SingleAsync()).Status);
+        Assert.Empty(await fixture.Db.PaymentTransactions.ToArrayAsync());
+        Assert.Empty(await fixture.Db.ProjectEntitlements.ToArrayAsync());
+    }
+
     public static IEnumerable<object[]> Providers() => PersistenceDatabase.Providers();
 
     public static IEnumerable<object[]> ReversalCases()
