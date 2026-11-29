@@ -35,7 +35,7 @@ public sealed class EmailVerificationSender(
                 $"{baseUrl.TrimEnd('/')}/verify-email?token={Uri.EscapeDataString(raw)}", cancellationToken);
             return true;
         }
-        catch (Exception exception) when (exception is InvalidOperationException or SmtpException or FormatException)
+        catch (Exception exception) when (exception is InvalidOperationException or SmtpException or FormatException or EmailDeliveryException)
         {
             action.ConsumedAt = clock.GetUtcNow();
             await db.SaveChangesAsync(cancellationToken);
