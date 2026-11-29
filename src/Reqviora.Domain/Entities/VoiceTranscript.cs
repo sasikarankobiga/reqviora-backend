@@ -2,8 +2,9 @@ using Reqviora.Domain.Common;
 
 namespace Reqviora.Domain.Entities;
 
-public sealed class VoiceTranscript : AuditableEntity
+public sealed class VoiceTranscript : AuditableEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public VoiceTranscript() { }
 
     public VoiceTranscript(Guid id) => Id = id;

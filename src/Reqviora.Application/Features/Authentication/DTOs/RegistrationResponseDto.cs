@@ -5,4 +5,5 @@ public sealed record RegistrationResponseDto(
     string Email,
     string DisplayName,
     bool EmailVerified,
-    bool VerificationEmailSent);
+    bool VerificationEmailSent,
+    string? ReferenceId = null);

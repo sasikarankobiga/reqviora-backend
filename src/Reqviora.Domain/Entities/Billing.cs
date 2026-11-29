@@ -24,8 +24,9 @@ public sealed class ProjectPricing : BaseEntity
     public Guid CreatedBy { get; set; }
 }
 
-public sealed class PaymentOrder : BaseEntity
+public sealed class PaymentOrder : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public string OrderNumber { get; set; } = string.Empty;
     public Guid ProjectId { get; set; }
     public Guid RequestedBy { get; set; }
@@ -39,8 +40,9 @@ public sealed class PaymentOrder : BaseEntity
     public Guid ConcurrencyToken { get; set; } = Guid.NewGuid();
 }
 
-public sealed class PaymentTransaction : BaseEntity
+public sealed class PaymentTransaction : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid PaymentOrderId { get; set; }
     public string Provider { get; set; } = "PayHere";
     public string? ProviderPaymentId { get; set; }
@@ -64,8 +66,9 @@ public sealed class ProjectEntitlement : BaseEntity
     public DateTimeOffset? RevokedAt { get; set; }
 }
 
-public sealed class PaymentRefund : BaseEntity
+public sealed class PaymentRefund : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid PaymentOrderId { get; set; }
     public string? ProviderRefundId { get; set; }
     public long AmountMinor { get; set; }
@@ -77,8 +80,9 @@ public sealed class PaymentRefund : BaseEntity
     public DateTimeOffset? CompletedAt { get; set; }
 }
 
-public sealed class PaymentAuditRecord : BaseEntity
+public sealed class PaymentAuditRecord : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid? PaymentOrderId { get; set; }
     public Guid? ActorId { get; set; }
     public string Action { get; set; } = string.Empty;

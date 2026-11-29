@@ -2,8 +2,9 @@ using Reqviora.Domain.Common;
 
 namespace Reqviora.Domain.Entities;
 
-public sealed class User : AggregateRoot
+public sealed class User : AggregateRoot, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public string Email { get; set; } = string.Empty;
     public string NormalizedEmail { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;

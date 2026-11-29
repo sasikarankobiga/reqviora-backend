@@ -11,8 +11,9 @@ public enum AiJobState
     Cancelled = 4
 }
 
-public sealed class AiJob : AuditableEntity
+public sealed class AiJob : AuditableEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid ProjectId { get; set; }
     public Guid OwnerId { get; set; }
     public string Prompt { get; set; } = string.Empty;

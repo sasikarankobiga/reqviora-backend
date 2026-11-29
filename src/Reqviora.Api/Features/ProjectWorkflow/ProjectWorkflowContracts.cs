@@ -35,7 +35,8 @@ public sealed record BlueprintVersionResponse(
     int Version,
     DateTimeOffset SavedAt,
     Guid? BasedOnRevisionId,
-    BlueprintDocument? Blueprint);
+    BlueprintDocument? Blueprint,
+    string? ReferenceId = null);
 
 public sealed record ValidationFindingResponse(
     int Ordinal,
@@ -57,7 +58,8 @@ public sealed record ApprovedBlueprintResponse(
     Guid ApprovedBy,
     DateTimeOffset ApprovedAt,
     Guid ValidationRunId,
-    BlueprintDocument Blueprint);
+    BlueprintDocument Blueprint,
+    string? ReferenceId = null);
 
 public sealed record RequirementEvidenceResponse(
     string SourceId,
@@ -96,7 +98,8 @@ public sealed record ApprovalResponse(
     Guid ApprovedBy,
     DateTimeOffset ApprovedAt,
     Guid ValidationRunId,
-    int DraftVersion);
+    int DraftVersion,
+    string? ReferenceId = null);
 
 public sealed record ExportMetadataResponse(
     Guid ExportId,
@@ -105,7 +108,8 @@ public sealed record ExportMetadataResponse(
     Guid CreatedBy,
     DateTimeOffset CreatedAt,
     string ArchiveSha256,
-    long ArchiveBytes);
+    long ArchiveBytes,
+    string? ReferenceId = null);
 
 public sealed record WorkspaceResponse(
     Guid Id,

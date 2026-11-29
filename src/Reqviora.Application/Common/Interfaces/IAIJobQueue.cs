@@ -14,7 +14,8 @@ public sealed record AiJobStatus(
     DateTimeOffset CreatedAt,
     DateTimeOffset? StartedAt,
     DateTimeOffset? CompletedAt,
-    DateTimeOffset? CancellationRequestedAt);
+    DateTimeOffset? CancellationRequestedAt,
+    string? ReferenceId = null);
 
 public sealed record AiJobEnqueueResult(AiJobStatus Job, bool Created);
 

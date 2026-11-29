@@ -11,8 +11,9 @@ public static class ProjectInvitationStatuses
     public const string Expired = "Expired";
 }
 
-public sealed class ProjectInvitation : BaseEntity
+public sealed class ProjectInvitation : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid ProjectId { get; set; }
     public string RecipientEmail { get; set; } = string.Empty;
     public string NormalizedRecipientEmail { get; set; } = string.Empty;

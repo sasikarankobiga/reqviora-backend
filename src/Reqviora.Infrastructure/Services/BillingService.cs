@@ -71,7 +71,8 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
                 "USD", Settings.MerchantSecret)
         };
         return new(order.Id, order.OrderNumber, Settings.Sandbox
-            ? "https://sandbox.payhere.lk/pay/checkout" : "https://www.payhere.lk/pay/checkout", fields, order.ExpiresAt);
+            ? "https://sandbox.payhere.lk/pay/checkout" : "https://www.payhere.lk/pay/checkout", fields, order.ExpiresAt,
+            order.ReferenceId);
     }
 
     public async Task<PaymentDetails> GetProjectStatusAsync(Guid projectId, Guid userId, CancellationToken ct)
@@ -332,7 +333,7 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
     private async Task<PaymentDetails> MapAsync(PaymentOrder x, CancellationToken ct) => new(x.Id, x.OrderNumber,
         x.ProjectId, x.RequestedBy, x.AmountMinor, x.Currency, x.Status, x.ProviderPaymentId, x.CreatedAt,
         x.UpdatedAt, x.ExpiresAt, await db.ProjectEntitlements.AsNoTracking()
-            .AnyAsync(e => e.ProjectId == x.ProjectId && e.Status == "Active", ct));
+            .AnyAsync(e => e.ProjectId == x.ProjectId && e.Status == "Active", ct), x.ReferenceId);
 
     private async Task RevokeEntitlementAsync(PaymentOrder order, DateTimeOffset now, CancellationToken ct)
     {

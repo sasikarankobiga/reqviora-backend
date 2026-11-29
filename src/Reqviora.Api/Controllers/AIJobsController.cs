@@ -38,6 +38,7 @@ public sealed class AIJobsController(IAIJobQueue jobs, IOptions<AiOptions> optio
         {
             id = result.Job.Id,
             state = result.Job.State,
+            referenceId = result.Job.ReferenceId,
             created = result.Created
         });
     }

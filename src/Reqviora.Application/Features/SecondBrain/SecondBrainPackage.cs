@@ -13,7 +13,8 @@ public sealed record SecondBrainManifestFile(string Path, long SizeBytes, string
 
 public sealed record SecondBrainManifest(
     string Format, string SchemaVersion, string GeneratorVersion, Guid ProjectId, Guid RevisionId,
-    string ApprovalStatus, DateTimeOffset CreatedOn, int ReferenceCount, IReadOnlyList<SecondBrainManifestFile> Files);
+    string ApprovalStatus, DateTimeOffset CreatedOn, int ReferenceCount, IReadOnlyList<SecondBrainManifestFile> Files,
+    string? ProjectReferenceId = null, string? RevisionReferenceId = null);
 
 public static class SecondBrainPackageBuilder
 {
@@ -44,7 +45,8 @@ public static class SecondBrainPackageBuilder
         var manifest = new SecondBrainManifest(
             ManifestFormat, "1.0.0", GeneratorVersion, snapshot.ProjectId, snapshot.RevisionId, "approved",
             snapshot.ApprovedAt, ReferenceNames.Length,
-            ReferenceNames.Select(path => new SecondBrainManifestFile(path, files[path].Length, Hash(files[path]))).ToArray());
+            ReferenceNames.Select(path => new SecondBrainManifestFile(path, files[path].Length, Hash(files[path]))).ToArray(),
+            snapshot.ProjectReferenceId, snapshot.RevisionReferenceId);
         var manifestJson = JsonSerializer.Serialize(manifest, Json);
         using var stream = new MemoryStream();
 
@@ -139,9 +141,10 @@ public static class SecondBrainPackageBuilder
         var files = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["README.md"] = Markdown("Second Brain", $"Project {snapshot.ProjectName}",
-                $"Approved revision {snapshot.RevisionId}", Bullets(ReferenceNames.Skip(1).Select(name => $"[{name}]({name})"))),
+                $"Approved revision {snapshot.RevisionReferenceId ?? snapshot.RevisionId.ToString()}",
+                Bullets(ReferenceNames.Skip(1).Select(name => $"[{name}]({name})"))),
             ["project-overview.md"] = Markdown("Project overview", snapshot.ProjectName, snapshot.ProjectDescription,
-                $"Project ID {snapshot.ProjectId}", $"Draft version {snapshot.DraftVersion}"),
+                $"Project ID {snapshot.ProjectReferenceId ?? snapshot.ProjectId.ToString()}", $"Draft version {snapshot.DraftVersion}"),
             ["goals-and-success-criteria.md"] = Markdown("Goals and success criteria",
                 builder?.IdentityAudience is { } identity
                     ? MarkdownSections("Goals", identity.Goals, "Success criteria", identity.SuccessCriteria)

@@ -2,8 +2,9 @@ using Reqviora.Domain.Common;
 
 namespace Reqviora.Domain.Entities;
 
-public sealed class Project : AggregateRoot
+public sealed class Project : AggregateRoot, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string Industry { get; set; } = string.Empty;

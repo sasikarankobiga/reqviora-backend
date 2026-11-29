@@ -310,5 +310,5 @@ public sealed class ProjectInvitationService(
         invitation.Id, invitation.ProjectId, invitation.RecipientEmail, invitation.Role,
         EffectiveStatus(invitation, now), invitation.CreatedBy, invitation.CreatedAt, invitation.ExpiresAt,
         invitation.AcceptedBy, invitation.AcceptedAt, invitation.RejectedBy, invitation.RejectedAt,
-        invitation.RevokedBy, invitation.RevokedAt, invitation.SupersedesInvitationId);
+        invitation.RevokedBy, invitation.RevokedAt, invitation.SupersedesInvitationId, invitation.ReferenceId);
 }
