@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Reqviora.Application.Common.Interfaces;
@@ -202,6 +203,49 @@ public sealed class AiJobPersistenceTests
         var cancelled = await new AiJobRepository(check).GetOwnedAsync(jobId, ownerId);
         Assert.Equal(AiJobState.Cancelled, cancelled!.State);
         Assert.Null(cancelled.Result);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Revoked_editor_cannot_read_cancel_or_persist_a_queued_result(bool revokeDuringCall)
+    {
+        await using var database = await PersistenceDatabase.CreateAsync("sqlite");
+        await using var db = database.Open();
+        var (_, project) = await SeedProjectAsync(db);
+        var (editor, _) = await SeedProjectAsync(db);
+        db.ProjectMembers.Add(new ProjectMember
+        {
+            ProjectId = project.Id, UserId = editor.Id, Role = ProjectMemberRoles.Editor
+        });
+        await db.SaveChangesAsync();
+        var job = (await Service(db, Now).EnqueueAsync(editor.Id, project.Id, "Synthetic", "revoked")).Job;
+
+        async Task RevokeAsync()
+        {
+            await using var scope = database.Open();
+            await scope.ProjectMembers.Where(member => member.ProjectId == project.Id && member.UserId == editor.Id)
+                .ExecuteDeleteAsync();
+        }
+
+        var providerCalls = 0;
+        var ai = new CallbackAiService(async () =>
+        {
+            providerCalls++;
+            await RevokeAsync();
+        });
+        if (!revokeDuringCall)
+            await RevokeAsync();
+
+        await using (var provider = Provider(database, ai))
+            Assert.True(await Worker(provider, Now).ProcessOneAsync(CancellationToken.None));
+
+        Assert.Equal(revokeDuringCall ? 1 : 0, providerCalls);
+        Assert.Null(await Service(db, Now).GetAsync(job.Id, editor.Id));
+        Assert.Null(await Service(db, Now).CancelAsync(job.Id, editor.Id));
+        var stored = await db.AiJobs.AsNoTracking().SingleAsync(item => item.Id == job.Id);
+        Assert.Equal(AiJobState.Cancelled, stored.State);
+        Assert.Null(stored.Result);
     }
 
     private static PersistentAiJobService Service(ReqvioraDbContext db, DateTimeOffset now) => new(

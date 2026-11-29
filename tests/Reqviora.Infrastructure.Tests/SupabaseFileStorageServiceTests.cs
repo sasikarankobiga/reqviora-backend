@@ -32,6 +32,28 @@ public sealed class SupabaseFileStorageServiceTests
     }
 
     [Theory]
+    [InlineData(1024, false)]
+    [InlineData(4096, true)]
+    public async Task Upload_bounds_the_stream_before_sending_to_storage(int size, bool rejected)
+    {
+        var handler = new RecordingHandler();
+        var service = Service(handler);
+        await using var upload = new MemoryStream(new byte[size]);
+
+        if (rejected)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => service.SaveAsync(upload, "document.txt"));
+            Assert.Equal(1025, upload.Position);
+            Assert.Empty(handler.Requests);
+        }
+        else
+        {
+            await service.SaveAsync(upload, "document.txt");
+            Assert.Single(handler.Requests);
+        }
+    }
+
+    [Theory]
     [InlineData("../secret")]
     [InlineData("folder\\..\\secret")]
     [InlineData("/absolute")]

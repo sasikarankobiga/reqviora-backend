@@ -28,6 +28,46 @@ namespace Reqviora.Api.IntegrationTests;
 public sealed class AccountSecurityEndpointsTests
 {
     [Theory]
+    [InlineData("/api/projects", false, HttpStatusCode.Unauthorized)]
+    [InlineData("/api/missing-route", true, HttpStatusCode.NotFound)]
+    public async Task Api_error_responses_prohibit_storage_and_content_sniffing(
+        string route, bool authenticated, HttpStatusCode expectedStatus)
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = authenticated ? factory.AuthenticatedClient() : factory.CreateClient();
+        using var response = await client.GetAsync(route);
+
+        Assert.Equal(expectedStatus, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore ?? false);
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+    }
+
+    [Fact]
+    public async Task Request_audit_does_not_save_uncommitted_business_changes()
+    {
+        using var factory = new AccountApiFactory();
+        using var request = factory.Services.CreateScope();
+        var db = request.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+        var middleware = new Reqviora.Api.Middleware.AuditMiddleware(async _ =>
+        {
+            var user = await db.Users.SingleAsync(item => item.Id == factory.User.Id);
+            user.DisplayName = "Uncommitted request change";
+        });
+        var context = new DefaultHttpContext { RequestServices = request.ServiceProvider };
+        context.Request.Method = "POST";
+        context.Request.Path = "/api/test-audit";
+        await middleware.InvokeAsync(context,
+            request.ServiceProvider.GetRequiredService<IServiceScopeFactory>(),
+            TimeProvider.System,
+            request.ServiceProvider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Reqviora.Api.Middleware.AuditMiddleware>.Instance);
+
+        Assert.Equal(factory.User.DisplayName, factory.ReadUser().DisplayName);
+        Assert.Contains(factory.ReadAuditEvents(), item => item.Path == "/api/test-audit");
+    }
+
+    [Theory]
     [InlineData("/api/auth/login")]
     [InlineData("/api/auth/refresh")]
     public async Task Responses_containing_session_credentials_prohibit_caching(string endpoint)
