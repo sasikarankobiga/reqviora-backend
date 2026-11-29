@@ -20,14 +20,7 @@ namespace Reqviora.Infrastructure.Tests;
 
 public sealed class ProjectDraftServiceTests
 {
-    public static IEnumerable<object[]> Providers()
-    {
-        yield return ["sqlite"];
-        if (Environment.GetEnvironmentVariable("REQVIORA_TEST_POSTGRES") is not null)
-            yield return ["postgres"];
-        if (Environment.GetEnvironmentVariable("REQVIORA_TEST_SQLSERVER") is not null)
-            yield return ["sqlserver"];
-    }
+    public static IEnumerable<object[]> Providers() => PersistenceDatabase.Providers();
 
     [Fact]
     public async Task Second_brain_renders_typed_builder_theme_audience_and_assets()

@@ -21,11 +21,7 @@ public sealed class FileStorageService(
             throw new InvalidOperationException("Invalid storage path.");
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
 
-        await using var buffer = new MemoryStream();
-        await content.CopyToAsync(buffer, cancellationToken);
-        if (buffer.Length == 0 || buffer.Length > value.MaxFileBytes)
-            throw new InvalidDataException("File is empty or exceeds the configured size limit.");
-        buffer.Position = 0;
+        using var buffer = await StorageUploadBuffer.ReadAsync(content, value.MaxFileBytes, cancellationToken);
         var scan = await threatScanner.ScanAsync(buffer, cancellationToken);
         if (scan.Status == FileThreatScanStatus.Infected)
             throw new InvalidDataException("File was rejected by antivirus scanning.");

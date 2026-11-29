@@ -27,7 +27,9 @@ public sealed class ProjectBillingAccessService(
                 Paid = db.ProjectPaymentOrders.Any(order =>
                     order.ProjectId == x.Id &&
                     order.Status ==
-                        ProjectPaymentStatus.Succeeded),
+                        ProjectPaymentStatus.Succeeded) ||
+                    db.ProjectEntitlements.Any(entitlement =>
+                        entitlement.ProjectId == x.Id && entitlement.Status == "Active"),
                 Pending = db.ProjectPaymentOrders.Any(order =>
                     order.ProjectId == x.Id &&
                     order.Status ==

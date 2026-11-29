@@ -34,6 +34,8 @@ public interface IAiJobRepository
         DateTimeOffset completedAt,
         CancellationToken cancellationToken = default);
 
+    Task<bool> CanExecuteAsync(Guid id, string leaseOwner, CancellationToken cancellationToken = default);
+
     Task<AiJobFailureDisposition> FailAsync(
         Guid id,
         string leaseOwner,

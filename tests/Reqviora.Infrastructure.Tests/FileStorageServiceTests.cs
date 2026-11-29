@@ -30,6 +30,20 @@ public sealed class FileStorageServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Storage_stops_reading_at_limit_before_scanning_or_writing()
+    {
+        var scanner = new StubScanner(FileThreatScanStatus.Clean);
+        var service = Service(scanner, requireAntivirus: true);
+        await using var upload = new MemoryStream(new byte[4096]);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.SaveAsync(upload, "oversized.txt"));
+
+        Assert.Equal(1025, upload.Position);
+        Assert.Empty(scanner.Bytes);
+        Assert.Empty(Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public async Task Infected_file_is_always_rejected_before_write()
     {
         var service = Service(new StubScanner(FileThreatScanStatus.Infected), requireAntivirus: false);

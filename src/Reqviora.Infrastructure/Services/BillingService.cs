@@ -152,7 +152,7 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
             }
         }
         else if (next == PaymentStatuses.Disputed)
-            await RevokeEntitlementAsync(order.ProjectId, now, ct);
+            await RevokeEntitlementAsync(order, now, ct);
         Audit(order.Id, null, "NotificationProcessed", next, notification.StatusCode, now);
         try { await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); }
         catch (DbUpdateException)
@@ -218,14 +218,10 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
         }
         refund.Status = "Processing";
         await db.SaveChangesAsync(ct);
+        string providerRefundId;
         try
         {
-            refund.ProviderRefundId = await refunds.RefundAsync(order.ProviderPaymentId, reason, order.AmountMinor, ct);
-            refund.Status = "Succeeded"; refund.CompletedAt = clock.GetUtcNow();
-            order.Status = PaymentStatuses.Refunded; order.UpdatedAt = refund.CompletedAt.Value;
-            await RevokeEntitlementAsync(order.ProjectId, refund.CompletedAt.Value, ct);
-            Audit(order.Id, administratorId, "RefundCompleted", "Succeeded", null, refund.CompletedAt.Value);
-            await db.SaveChangesAsync(ct);
+            providerRefundId = await refunds.RefundAsync(order.ProviderPaymentId, reason, order.AmountMinor, ct);
         }
         catch
         {
@@ -233,6 +229,19 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
             Audit(order.Id, administratorId, "RefundCompleted", "Failed", null, refund.CompletedAt.Value);
             await db.SaveChangesAsync(ct); throw;
         }
+
+        var completedAt = clock.GetUtcNow();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        refund.ProviderRefundId = providerRefundId;
+        refund.Status = "Succeeded";
+        refund.CompletedAt = completedAt;
+        order.Status = PaymentStatuses.Refunded;
+        order.UpdatedAt = completedAt;
+        order.ConcurrencyToken = Guid.NewGuid();
+        await RevokeEntitlementAsync(order, completedAt, ct);
+        Audit(order.Id, administratorId, "RefundCompleted", "Succeeded", null, completedAt);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return await MapAsync(order, ct);
     }
 
@@ -303,10 +312,20 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
         x.UpdatedAt, x.ExpiresAt, await db.ProjectEntitlements.AsNoTracking()
             .AnyAsync(e => e.ProjectId == x.ProjectId && e.Status == "Active", ct));
 
-    private async Task RevokeEntitlementAsync(Guid projectId, DateTimeOffset now, CancellationToken ct)
+    private async Task RevokeEntitlementAsync(PaymentOrder order, DateTimeOffset now, CancellationToken ct)
     {
-        var entitlement = await db.ProjectEntitlements.SingleOrDefaultAsync(x => x.ProjectId == projectId, ct);
-        if (entitlement is not null) { entitlement.Status = "Revoked"; entitlement.RevokedAt = now; }
+        var updated = await db.ProjectEntitlements
+            .Where(x => x.ProjectId == order.ProjectId && x.PaymentOrderId == order.Id && x.Status == "Active")
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.Status, "Revoked")
+                .SetProperty(x => x.RevokedAt, now), ct);
+        if (updated == 0) return;
+
+        // Subsequent operations in this scope should read the updated entitlement from the database.
+        foreach (var entry in db.ChangeTracker.Entries<ProjectEntitlement>()
+            .Where(entry => entry.Entity.ProjectId == order.ProjectId && entry.Entity.PaymentOrderId == order.Id)
+            .ToArray())
+            entry.State = EntityState.Detached;
     }
 
     private void Audit(Guid? orderId, Guid? actor, string action, string outcome, string? details, DateTimeOffset now) =>
@@ -324,7 +343,7 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
         minor = 0;
         return decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount) &&
             amount > 0 && decimal.Round(amount, 2) == amount &&
-            decimal.Truncate(amount * 100) <= long.MaxValue && (minor = (long)(amount * 100)) > 0;
+            amount <= long.MaxValue / 100m && (minor = (long)(amount * 100)) > 0;
     }
     private static string Status(string code) => code switch { "2" => PaymentStatuses.Succeeded,
         "0" => PaymentStatuses.Processing, "-1" => PaymentStatuses.Cancelled, "-2" => PaymentStatuses.Failed,
