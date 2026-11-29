@@ -1,4 +1,3 @@
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Reqviora.Application.Features.Billing;
@@ -11,6 +10,17 @@ namespace Reqviora.Infrastructure.Tests;
 
 public sealed class BillingServiceTests
 {
+    public static IEnumerable<object[]> Providers() => PersistenceDatabase.Providers();
+
+    public static IEnumerable<object[]> ReversalCases()
+    {
+        foreach (var provider in Providers())
+        {
+            yield return [provider[0], true];
+            yield return [provider[0], false];
+        }
+    }
+
     [Fact]
     public async Task Checkout_uses_server_price_and_never_accepts_client_amount()
     {
@@ -54,10 +64,11 @@ public sealed class BillingServiceTests
         Assert.Single(await fixture.Db.ProjectPricing.Where(x => x.IsActive).ToArrayAsync());
     }
 
-    [Fact]
-    public async Task Verified_success_is_idempotent_and_atomically_grants_entitlement()
+    [Theory]
+    [MemberData(nameof(Providers))]
+    public async Task Verified_success_is_idempotent_and_atomically_grants_entitlement(string provider)
     {
-        await using var fixture = await BillingFixture.CreateAsync();
+        await using var fixture = await BillingFixture.CreateAsync(provider: provider);
         var checkout = await fixture.Service.CreateCheckoutAsync(fixture.Project.Id, fixture.Owner.Id, Contact(), default);
         var notification = fixture.Notification(checkout.OrderId, "PAY-100", "125.00", "2");
 
@@ -70,6 +81,35 @@ public sealed class BillingServiceTests
         Assert.Equal(1, await fixture.Db.PaymentTransactions.CountAsync());
         Assert.Equal(1, await fixture.Db.ProjectEntitlements.CountAsync(x => x.Status == "Active"));
         Assert.Contains(await fixture.Db.PaymentAuditRecords.ToArrayAsync(), x => x.Action == "NotificationProcessed");
+        var access = await new ProjectBillingAccessService(fixture.Db).ReadAsync(fixture.Project.Id, fixture.Owner.Id);
+        Assert.True(access?.HasSuccessfulPayment);
+    }
+
+    [NativeBillingDatabaseFact]
+    public async Task Concurrent_verified_callbacks_commit_one_transaction_and_entitlement()
+    {
+        foreach (var provider in Providers().Select(row => (string)row[0]).Where(name => name != "sqlite"))
+            await VerifyConcurrentCallbacksAsync(provider);
+    }
+
+    private static async Task VerifyConcurrentCallbacksAsync(string provider)
+    {
+        await using var fixture = await BillingFixture.CreateAsync(provider: provider);
+        var checkout = await fixture.Service.CreateCheckoutAsync(fixture.Project.Id, fixture.Owner.Id, Contact(), default);
+        var notification = fixture.Notification(checkout.OrderId, "PAY-CONCURRENT", "125.00", "2");
+        using var barrier = new Barrier(2);
+        var clock = new CallbackClock(barrier);
+        await using var firstDb = fixture.OpenDb();
+        await using var secondDb = fixture.OpenDb();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var results = await Task.WhenAll(
+            Task.Run(() => fixture.ServiceFor(firstDb, clock).ProcessNotificationAsync(notification, timeout.Token)),
+            Task.Run(() => fixture.ServiceFor(secondDb, clock).ProcessNotificationAsync(notification, timeout.Token)));
+
+        Assert.Single(results, result => result.Duplicate);
+        Assert.All(results, result => Assert.Equal(PaymentStatuses.Succeeded, result.Status));
+        Assert.Equal(1, await fixture.Db.PaymentTransactions.CountAsync());
+        Assert.Equal(checkout.PaymentId, (await fixture.Db.ProjectEntitlements.AsNoTracking().SingleAsync()).PaymentOrderId);
     }
 
     [Theory]
@@ -164,14 +204,15 @@ public sealed class BillingServiceTests
         Assert.Equal(PaymentStatuses.Refunded, result.Status);
         Assert.Equal("Succeeded", (await fixture.Db.PaymentRefunds.SingleAsync()).Status);
         Assert.Equal("Revoked", (await fixture.Db.ProjectEntitlements.SingleAsync()).Status);
+        var access = await new ProjectBillingAccessService(fixture.Db).ReadAsync(fixture.Project.Id, fixture.Owner.Id);
+        Assert.False(access?.HasSuccessfulPayment);
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Reversing_a_different_order_preserves_the_active_entitlement(bool refund)
+    [MemberData(nameof(ReversalCases))]
+    public async Task Reversing_a_different_order_preserves_the_active_entitlement(string provider, bool refund)
     {
-        await using var fixture = await BillingFixture.CreateAsync();
+        await using var fixture = await BillingFixture.CreateAsync(provider: provider);
         var entitlementOrder = await fixture.Service.CreateCheckoutAsync(
             fixture.Project.Id, fixture.Owner.Id, Contact(), default);
         var otherOrder = await fixture.Service.CreateCheckoutAsync(
@@ -219,11 +260,22 @@ public sealed class BillingServiceTests
     private static BillingCheckoutContact Contact() => new("Test", "Owner", "owner@example.test",
         "+94770000000", "1 Test Road", "Colombo", "Sri Lanka");
 
+    private sealed class CallbackClock(Barrier barrier) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (!barrier.SignalAndWait(TimeSpan.FromSeconds(20)))
+                throw new TimeoutException("Both callbacks must reach the transaction before either proceeds.");
+            return TimeProvider.System.GetUtcNow();
+        }
+    }
+
     private sealed class BillingFixture : IAsyncDisposable
     {
         private const string MerchantId = "merchant-test";
         private const string Secret = "unit-test-merchant-secret";
-        private readonly SqliteConnection _connection;
+        private readonly PersistenceDatabase _database;
+        private readonly BillingOptions _settings;
         public ReqvioraDbContext Db { get; }
         public BillingService Service { get; }
         public User Owner { get; }
@@ -231,31 +283,51 @@ public sealed class BillingServiceTests
         public User Admin { get; }
         public Project Project { get; }
 
-        private BillingFixture(SqliteConnection connection, ReqvioraDbContext db, BillingService service,
+        private BillingFixture(PersistenceDatabase database, ReqvioraDbContext db, BillingService service, BillingOptions settings,
             User owner, User other, User admin, Project project)
-        { _connection = connection; Db = db; Service = service; Owner = owner; Other = other; Admin = admin; Project = project; }
+        {
+            _database = database;
+            _settings = settings;
+            Db = db;
+            Service = service;
+            Owner = owner;
+            Other = other;
+            Admin = admin;
+            Project = project;
+        }
+
+        public ReqvioraDbContext OpenDb() => _database.Open();
+
+        public BillingService ServiceFor(ReqvioraDbContext db, TimeProvider clock) =>
+            new(db, Options.Create(_settings), clock, new FakeRefundGateway());
 
         public static async Task<BillingFixture> CreateAsync(bool enabled = true,
-            IPayHereRefundGateway? refundGateway = null)
+            IPayHereRefundGateway? refundGateway = null, string provider = "sqlite")
         {
-            var connection = new SqliteConnection("Data Source=:memory:");
-            await connection.OpenAsync();
-            var db = new ReqvioraDbContext(new DbContextOptionsBuilder<ReqvioraDbContext>()
-                .UseSqlite(connection).Options);
-            await db.Database.EnsureCreatedAsync();
-            var owner = User("owner@example.test"); var other = User("other@example.test");
-            var admin = User("admin@example.test");
-            var project = new Project { Name = "Paid project", OwnerId = owner.Id };
-            db.Users.AddRange(owner, other, admin); db.Projects.Add(project); await db.SaveChangesAsync();
-            var settings = new BillingOptions { Enabled = enabled, Sandbox = true, MerchantId = MerchantId,
-                MerchantSecret = Secret, DefaultProjectPriceUsdMinor = 12_500,
-                ReturnUrl = "https://app.example.test/payment/return",
-                CancelUrl = "https://app.example.test/payment/cancel",
-                NotifyUrl = "https://api.example.test/api/billing/payhere/notify", CheckoutExpiryMinutes = 30,
-                RefundsEnabled = true, AppId = "configured", AppSecret = "configured" };
-            var service = new BillingService(db, Options.Create(settings), TimeProvider.System,
-                refundGateway ?? new FakeRefundGateway());
-            return new(connection, db, service, owner, other, admin, project);
+            var database = await PersistenceDatabase.CreateAsync(provider);
+            var db = database.Open();
+            try
+            {
+                var owner = User("owner@example.test"); var other = User("other@example.test");
+                var admin = User("admin@example.test");
+                var project = new Project { Name = "Paid project", OwnerId = owner.Id };
+                db.Users.AddRange(owner, other, admin); db.Projects.Add(project); await db.SaveChangesAsync();
+                var settings = new BillingOptions { Enabled = enabled, Sandbox = true, MerchantId = MerchantId,
+                    MerchantSecret = Secret, DefaultProjectPriceUsdMinor = 12_500,
+                    ReturnUrl = "https://app.example.test/payment/return",
+                    CancelUrl = "https://app.example.test/payment/cancel",
+                    NotifyUrl = "https://api.example.test/api/billing/payhere/notify", CheckoutExpiryMinutes = 30,
+                    RefundsEnabled = true, AppId = "configured", AppSecret = "configured" };
+                var service = new BillingService(db, Options.Create(settings), TimeProvider.System,
+                    refundGateway ?? new FakeRefundGateway());
+                return new(database, db, service, settings, owner, other, admin, project);
+            }
+            catch
+            {
+                await db.DisposeAsync();
+                await database.DisposeAsync();
+                throw;
+            }
         }
 
         public PayHereNotification Notification(string order, string payment, string amount, string status,
@@ -268,7 +340,7 @@ public sealed class BillingServiceTests
             return new(MerchantId, order, payment, amount, currency, status, signature, "VISA", "test event");
         }
 
-        public async ValueTask DisposeAsync() { await Db.DisposeAsync(); await _connection.DisposeAsync(); }
+        public async ValueTask DisposeAsync() { await Db.DisposeAsync(); await _database.DisposeAsync(); }
         private static User User(string email) => new() { Email = email, NormalizedEmail = email.ToUpperInvariant(),
             DisplayName = email, PasswordHash = "not-used", EmailVerified = true };
     }
@@ -288,5 +360,14 @@ public sealed class BillingServiceTests
             return Calls == 1 ? Task.FromException<string>(new HttpRequestException("Transient test failure")) :
                 Task.FromResult("REFUND-RETRY");
         }
+    }
+}
+
+public sealed class NativeBillingDatabaseFactAttribute : FactAttribute
+{
+    public NativeBillingDatabaseFactAttribute()
+    {
+        if (PersistenceDatabase.Providers().Count() == 1)
+            Skip = "Concurrent callbacks require a configured disposable native database.";
     }
 }
