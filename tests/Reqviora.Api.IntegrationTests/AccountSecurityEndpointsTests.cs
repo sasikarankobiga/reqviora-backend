@@ -12,9 +12,11 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Reqviora.Api.Features.Authentication;
 using Reqviora.Application.Common.Interfaces;
 using Reqviora.Domain.Entities;
 using Reqviora.Infrastructure.Authentication;
@@ -45,6 +47,101 @@ public sealed class AccountSecurityEndpointsTests
         Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
         using var login = await client.PostAsJsonAsync("/api/auth/login", credentials);
         Assert.True(login.StatusCode == HttpStatusCode.OK, await login.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("SMTP_550", false)]
+    [InlineData("SMTP_TIMEOUT", true)]
+    public async Task Registration_preserves_unverified_account_and_allows_resend_after_delivery_failure(
+        string errorCode, bool isTransient)
+    {
+        using var factory = new AccountApiFactory();
+        factory.Email.NextFailure = new EmailDeliveryException(errorCode, isTransient);
+        using var client = factory.CreateClient();
+        const string email = "delivery-failure@example.test";
+        var request = new { email, password = "Initial-Password-123!", displayName = "Delivery Test" };
+
+        using var registered = await client.PostAsJsonAsync("/api/auth/register", request);
+        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
+        using var body = JsonDocument.Parse(await registered.Content.ReadAsStringAsync());
+        Assert.False(body.RootElement.GetProperty("verificationEmailSent").GetBoolean());
+        Assert.False(body.RootElement.GetProperty("emailVerified").GetBoolean());
+        Assert.Equal(0, factory.Email.Count);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+        var user = Assert.Single(await db.Users.AsNoTracking()
+            .Where(x => x.NormalizedEmail == email.ToUpperInvariant()).ToListAsync());
+        Assert.Equal(body.RootElement.GetProperty("userId").GetGuid(), user.Id);
+        Assert.False(user.EmailVerified);
+        var failedToken = Assert.Single(await db.AccountActionTokens.AsNoTracking()
+            .Where(x => x.UserId == user.Id).ToListAsync());
+        Assert.Equal(AccountActionPurpose.EmailVerification, failedToken.Purpose);
+        Assert.NotNull(failedToken.ConsumedAt);
+
+        using var blocked = await client.PostAsJsonAsync("/api/auth/login", request);
+        Assert.Equal(HttpStatusCode.Unauthorized, blocked.StatusCode);
+        using var resend = await client.PostAsJsonAsync("/api/account-security/email-verification/resend", new { email });
+        Assert.Equal(HttpStatusCode.Accepted, resend.StatusCode);
+        Assert.Equal(1, factory.Email.Count);
+        using var confirmed = await client.PostAsJsonAsync("/api/account-security/email-verification/confirm",
+            new { token = factory.Email.LastToken() });
+        Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
+        Assert.True(await db.Users.AsNoTracking().Where(x => x.Id == user.Id).Select(x => x.EmailVerified).SingleAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Registration_rejects_normalized_duplicates(bool verified)
+    {
+        using var factory = new AccountApiFactory();
+        if (verified) factory.VerifySeedUser();
+        using var client = factory.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            email = $"  {factory.User.Email.ToUpperInvariant()}  ",
+            password = "Initial-Password-123!",
+            displayName = "Duplicate Test"
+        });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("Email is already registered.", body.RootElement.GetProperty("title").GetString());
+        Assert.Equal(0, factory.Email.Count);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+        Assert.Equal(factory.User.Id, (await db.Users.AsNoTracking().SingleAsync()).Id);
+        Assert.Equal(verified, factory.ReadUser().EmailVerified);
+    }
+
+    [Fact]
+    public async Task Registration_does_not_report_success_if_verification_token_persistence_fails()
+    {
+        using var factory = new AccountApiFactory(failVerificationTokenSave: true);
+        using var client = factory.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            email = "token-save-failure@example.test",
+            password = "Initial-Password-123!",
+            displayName = "Persistence Test"
+        });
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(0, factory.Email.Count);
+    }
+
+    [Fact]
+    public async Task Delivery_cancellation_propagates_from_verification_sender()
+    {
+        using var factory = new AccountApiFactory();
+        using var cancellation = new CancellationTokenSource();
+        factory.Email.BeforeSend = cancellation.Cancel;
+        using var scope = factory.Services.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<EmailVerificationSender>();
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => sender.SendAsync(factory.User, cancellation.Token));
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        Assert.Equal(0, factory.Email.Count);
     }
 
     [Fact]
@@ -498,6 +595,7 @@ public sealed class AccountSecurityEndpointsTests
     {
         private readonly SqliteConnection _connection = new("Data Source=:memory:");
         private readonly bool _admin;
+        private readonly bool _failVerificationTokenSave;
 
         public User User { get; } = new()
         {
@@ -510,9 +608,10 @@ public sealed class AccountSecurityEndpointsTests
         public CapturingEmailService Email { get; } = new();
         public RefreshToken RefreshToken { get; }
 
-        public AccountApiFactory(bool admin = false)
+        public AccountApiFactory(bool admin = false, bool failVerificationTokenSave = false)
         {
             _admin = admin;
+            _failVerificationTokenSave = failVerificationTokenSave;
             User.PasswordHash = new PasswordHasher<User>().HashPassword(User, "Initial-Password-123!");
             RefreshToken = new RefreshToken
             {
@@ -711,7 +810,11 @@ public sealed class AccountSecurityEndpointsTests
                 services.RemoveAll<IDbContextOptionsConfiguration<ReqvioraDbContext>>();
                 services.RemoveAll<ReqvioraDbContext>();
                 services.RemoveAll<IEmailService>();
-                services.AddDbContext<ReqvioraDbContext>(options => options.UseSqlite(_connection));
+                services.AddDbContext<ReqvioraDbContext>(options =>
+                {
+                    options.UseSqlite(_connection);
+                    if (_failVerificationTokenSave) options.AddInterceptors(new VerificationTokenSaveFailure());
+                });
                 services.AddSingleton<IEmailService>(Email);
             });
         }
@@ -720,6 +823,18 @@ public sealed class AccountSecurityEndpointsTests
         {
             base.Dispose(disposing);
             if (disposing) _connection.Dispose();
+        }
+    }
+
+    private sealed class VerificationTokenSaveFailure : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<AccountActionToken>().Any(entry =>
+                entry.State == EntityState.Added && entry.Entity.Purpose == AccountActionPurpose.EmailVerification))
+                throw new DbUpdateException("Simulated isolated verification token persistence failure.");
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
         }
     }
 
@@ -755,6 +870,8 @@ public sealed class AccountSecurityEndpointsTests
     public sealed class CapturingEmailService : IEmailService
     {
         private readonly List<string> _bodies = [];
+        public EmailDeliveryException? NextFailure { get; set; }
+        public Action? BeforeSend { get; set; }
         public int Count => _bodies.Count;
         public string LastBody() => _bodies[^1];
 
@@ -764,6 +881,13 @@ public sealed class AccountSecurityEndpointsTests
             string body,
             CancellationToken cancellationToken = default)
         {
+            BeforeSend?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (NextFailure is { } failure)
+            {
+                NextFailure = null;
+                return Task.FromException(failure);
+            }
             _bodies.Add(body);
             return Task.CompletedTask;
         }
