@@ -166,6 +166,35 @@ public sealed class BillingServiceTests
         Assert.Equal("Revoked", (await fixture.Db.ProjectEntitlements.SingleAsync()).Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Reversing_a_different_order_preserves_the_active_entitlement(bool refund)
+    {
+        await using var fixture = await BillingFixture.CreateAsync();
+        var entitlementOrder = await fixture.Service.CreateCheckoutAsync(
+            fixture.Project.Id, fixture.Owner.Id, Contact(), default);
+        var otherOrder = await fixture.Service.CreateCheckoutAsync(
+            fixture.Project.Id, fixture.Owner.Id, Contact(), default);
+        await fixture.Service.ProcessNotificationAsync(
+            fixture.Notification(entitlementOrder.OrderId, "PAY-ENTITLEMENT", "125.00", "2"), default);
+        await fixture.Service.ProcessNotificationAsync(
+            fixture.Notification(otherOrder.OrderId, "PAY-OTHER", "125.00", "2"), default);
+
+        if (refund)
+            await fixture.Service.RequestRefundAsync(otherOrder.PaymentId, "Approved refund", fixture.Admin.Id, default);
+        else
+            await fixture.Service.ProcessNotificationAsync(
+                fixture.Notification(otherOrder.OrderId, "PAY-OTHER", "125.00", "-3"), default);
+
+        var entitlement = await fixture.Db.ProjectEntitlements.AsNoTracking().SingleAsync();
+        Assert.Equal(entitlementOrder.PaymentId, entitlement.PaymentOrderId);
+        Assert.Equal("Active", entitlement.Status);
+        Assert.Null(entitlement.RevokedAt);
+        var reversed = await fixture.Db.PaymentOrders.AsNoTracking().SingleAsync(order => order.Id == otherOrder.PaymentId);
+        Assert.Equal(refund ? PaymentStatuses.Refunded : PaymentStatuses.Disputed, reversed.Status);
+    }
+
     [Fact]
     public async Task Failed_refund_is_audited_and_can_be_safely_retried()
     {
