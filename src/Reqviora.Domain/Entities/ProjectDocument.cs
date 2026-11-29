@@ -2,8 +2,9 @@ using Reqviora.Domain.Common;
 
 namespace Reqviora.Domain.Entities;
 
-public sealed class ProjectDocument : AuditableEntity
+public sealed class ProjectDocument : AuditableEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid ProjectId { get; set; }
     public string FileName { get; set; } = string.Empty;
     public string StoragePath { get; set; } = string.Empty;

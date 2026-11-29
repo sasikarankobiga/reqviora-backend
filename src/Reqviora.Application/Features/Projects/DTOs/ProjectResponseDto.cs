@@ -13,4 +13,5 @@ public sealed record ProjectResponseDto(
     string PrimaryPlatform = "web",
     string TechnologyPreferences = "",
     string Constraints = "",
-    string Integrations = "");
+    string Integrations = "",
+    string? ReferenceId = null);

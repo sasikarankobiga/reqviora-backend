@@ -5,7 +5,7 @@ namespace Reqviora.Application.Features.Sharing;
 public sealed record ProjectInvitationDetails(Guid Id, Guid ProjectId, string RecipientEmail, string Role,
     string Status, Guid CreatedBy, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt,
     Guid? AcceptedBy, DateTimeOffset? AcceptedAt, Guid? RejectedBy, DateTimeOffset? RejectedAt,
-    Guid? RevokedBy, DateTimeOffset? RevokedAt, Guid? SupersedesInvitationId);
+    Guid? RevokedBy, DateTimeOffset? RevokedAt, Guid? SupersedesInvitationId, string? ReferenceId = null);
 
 public sealed record AcceptedProjectMembership(Guid ProjectId, Guid UserId, string Role, DateTimeOffset JoinedAt);
 

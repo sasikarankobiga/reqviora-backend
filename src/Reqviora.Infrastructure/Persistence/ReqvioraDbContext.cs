@@ -65,6 +65,7 @@ public class ReqvioraDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        BusinessReferenceConfiguration.Configure(modelBuilder, Database.IsNpgsql(), Database.IsSqlServer());
         DraftPersistenceConfiguration.Configure(modelBuilder, Database.IsSqlServer());
         BillingPersistenceConfiguration.Configure(modelBuilder, Database.IsSqlServer());
         modelBuilder.Entity<PlatformSettingRevision>(entity =>

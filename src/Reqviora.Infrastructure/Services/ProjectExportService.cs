@@ -17,7 +17,7 @@ public sealed class ProjectExportService(
     public async Task<ExportRecord> GetOrCreateAsync(
         Guid projectId, Guid revisionId, Guid actorId, CancellationToken cancellationToken = default)
     {
-        await ProjectOwnerAccess.RequireAsync(db, projectId, actorId, cancellationToken);
+        var project = await ProjectOwnerAccess.RequireAsync(db, projectId, actorId, cancellationToken);
         var revision = await db.ApprovedRevisions.AsNoTracking().SingleOrDefaultAsync(
             x => x.ProjectId == projectId && x.Id == revisionId, cancellationToken)
             ?? throw new KeyNotFoundException("Approved revision was not found.");
@@ -48,7 +48,11 @@ public sealed class ProjectExportService(
             if (snapshot.ProjectId != projectId || snapshot.RevisionId != revisionId)
                 throw new InvalidDataException("The persisted snapshot identity is inconsistent.");
 
-            var package = SecondBrainPackageBuilder.Build(snapshot);
+            var package = SecondBrainPackageBuilder.Build(snapshot with
+            {
+                ProjectReferenceId = project.ReferenceId,
+                RevisionReferenceId = revision.ReferenceId
+            });
             var record = new ExportRecord
             {
                 ApprovedRevisionId = revisionId,

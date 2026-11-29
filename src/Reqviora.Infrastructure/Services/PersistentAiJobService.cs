@@ -78,5 +78,6 @@ public sealed class PersistentAiJobService(
         job.CreatedAt,
         job.StartedAt,
         job.CompletedAt,
-        job.CancellationRequestedAt);
+        job.CancellationRequestedAt,
+        job.ReferenceId);
 }

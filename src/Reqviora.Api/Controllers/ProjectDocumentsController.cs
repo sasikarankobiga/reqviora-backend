@@ -33,7 +33,8 @@ public sealed class ProjectDocumentsController(ReqvioraDbContext db, IFileStorag
         string FileName,
         string MediaType,
         long SizeBytes,
-        DateTimeOffset CreatedAt);
+        DateTimeOffset CreatedAt,
+        string? ReferenceId = null);
 
     public sealed record DocumentMetadata(
         Guid Id,
@@ -43,7 +44,8 @@ public sealed class ProjectDocumentsController(ReqvioraDbContext db, IFileStorag
         long SizeBytes,
         string ParsingStatus,
         DateTimeOffset? ParsedAt,
-        DateTimeOffset CreatedAt);
+        DateTimeOffset CreatedAt,
+        string? ReferenceId = null);
 
     [HttpGet]
     public async Task<IActionResult> List(Guid projectId, CancellationToken ct)
@@ -53,7 +55,7 @@ public sealed class ProjectDocumentsController(ReqvioraDbContext db, IFileStorag
             .OrderByDescending(item => item.CreatedAt)
             .Select(item => new DocumentMetadata(
                 item.Id, item.ProjectId, item.FileName, item.MediaType, item.SizeBytes,
-                item.ParsingStatus, item.ParsedAt, item.CreatedAt))
+                item.ParsingStatus, item.ParsedAt, item.CreatedAt, item.ReferenceId))
             .ToListAsync(ct));
     }
 
@@ -266,7 +268,8 @@ public sealed class ProjectDocumentsController(ReqvioraDbContext db, IFileStorag
                 document.FileName,
                 file.ContentType,
                 file.Length,
-                document.CreatedAt));
+                document.CreatedAt,
+                document.ReferenceId));
     }
 
     private static DocumentMetadata Metadata(ProjectDocument document) => new(
@@ -277,7 +280,8 @@ public sealed class ProjectDocumentsController(ReqvioraDbContext db, IFileStorag
         document.SizeBytes,
         document.ParsingStatus,
         document.ParsedAt,
-        document.CreatedAt);
+        document.CreatedAt,
+        document.ReferenceId);
 
     private async Task<DocumentParseResult> PersistedResultAsync(
         ProjectDocument document,
