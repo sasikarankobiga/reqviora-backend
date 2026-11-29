@@ -34,6 +34,15 @@ public sealed class BillingServiceTests
         }
     }
 
+    public static IEnumerable<object[]> RefundClaimCases()
+    {
+        foreach (var provider in Providers())
+        {
+            yield return [provider[0], true];
+            yield return [provider[0], false];
+        }
+    }
+
     [Fact]
     public async Task Checkout_uses_server_price_and_never_accepts_client_amount()
     {
@@ -270,6 +279,49 @@ public sealed class BillingServiceTests
         Assert.Equal(2, gateway.Calls);
     }
 
+    [Theory]
+    [MemberData(nameof(RefundClaimCases))]
+    public async Task Overlapping_refund_requests_call_the_gateway_once(string provider, bool retry)
+    {
+        var initialGateway = new FailOnceRefundGateway();
+        await using var fixture = await BillingFixture.CreateAsync(refundGateway: initialGateway, provider: provider);
+        var checkout = await fixture.Service.CreateCheckoutAsync(fixture.Project.Id, fixture.Owner.Id, Contact(), default);
+        await fixture.Service.ProcessNotificationAsync(
+            fixture.Notification(checkout.OrderId, "PAY-CONCURRENT-REFUND", "125.00", "2"), default);
+        if (retry)
+            await Assert.ThrowsAsync<HttpRequestException>(() => fixture.Service.RequestRefundAsync(
+                checkout.PaymentId, "Temporary provider failure", fixture.Admin.Id, default));
+
+        var gateway = new BlockingRefundGateway();
+        await using var firstDb = fixture.OpenDb();
+        await using var secondDb = fixture.OpenDb();
+        // Pause the first request after it reads the refund and let the second
+        // claim the row before the first attempts its own claim.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var clock = new RefundClaimClock(() =>
+        {
+            var second = fixture.ServiceFor(secondDb, TimeProvider.System, gateway).RequestRefundAsync(
+                checkout.PaymentId, "Approved request", fixture.Admin.Id, timeout.Token);
+            gateway.Started.Task.WaitAsync(timeout.Token).GetAwaiter().GetResult();
+            return second;
+        });
+
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.ServiceFor(firstDb, clock, gateway)
+                .RequestRefundAsync(checkout.PaymentId, "Duplicate request", fixture.Admin.Id, timeout.Token));
+        }
+        finally
+        {
+            gateway.Release.TrySetResult();
+        }
+
+        var result = await clock.Claim!.WaitAsync(timeout.Token);
+        Assert.Equal(PaymentStatuses.Refunded, result.Status);
+        Assert.Equal(1, gateway.Calls);
+        Assert.Equal("Succeeded", (await fixture.Db.PaymentRefunds.AsNoTracking().SingleAsync()).Status);
+    }
+
     private static BillingCheckoutContact Contact() => new("Test", "Owner", "owner@example.test",
         "+94770000000", "1 Test Road", "Colombo", "Sri Lanka");
 
@@ -311,8 +363,9 @@ public sealed class BillingServiceTests
 
         public ReqvioraDbContext OpenDb() => _database.Open();
 
-        public BillingService ServiceFor(ReqvioraDbContext db, TimeProvider clock) =>
-            new(db, Options.Create(_settings), clock, new FakeRefundGateway());
+        public BillingService ServiceFor(ReqvioraDbContext db, TimeProvider clock,
+            IPayHereRefundGateway? refundGateway = null) =>
+            new(db, Options.Create(_settings), clock, refundGateway ?? new FakeRefundGateway());
 
         public static async Task<BillingFixture> CreateAsync(bool enabled = true,
             IPayHereRefundGateway? refundGateway = null, string provider = "sqlite")
@@ -372,6 +425,32 @@ public sealed class BillingServiceTests
             Calls++;
             return Calls == 1 ? Task.FromException<string>(new HttpRequestException("Transient test failure")) :
                 Task.FromResult("REFUND-RETRY");
+        }
+    }
+
+    private sealed class RefundClaimClock(Func<Task<PaymentDetails>> claim) : TimeProvider
+    {
+        public Task<PaymentDetails>? Claim { get; private set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Claim ??= claim();
+            return TimeProvider.System.GetUtcNow();
+        }
+    }
+
+    private sealed class BlockingRefundGateway : IPayHereRefundGateway
+    {
+        public int Calls { get; private set; }
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<string> RefundAsync(string paymentId, string reason, long amountMinor, CancellationToken ct)
+        {
+            Calls++;
+            Started.TrySetResult();
+            await Release.Task.WaitAsync(ct);
+            return "REFUND-CONCURRENT";
         }
     }
 }

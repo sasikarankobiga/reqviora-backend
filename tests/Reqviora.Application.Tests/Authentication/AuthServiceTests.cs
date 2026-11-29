@@ -29,7 +29,21 @@ public sealed class AuthServiceTests
             fixture.PasswordHasher.VerifyHashedPassword(user, user.PasswordHash, "StrongPassword123!"));
         Assert.Empty(fixture.Repository.RefreshTokens);
         Assert.False(result.Value!.EmailVerified);
-        Assert.Equal(1, fixture.UnitOfWork.SaveCount);
+        Assert.Equal(1, fixture.Repository.CreateCount);
+    }
+
+    [Fact]
+    public async Task Register_returns_duplicate_result_if_another_request_creates_the_account_first()
+    {
+        var fixture = new Fixture();
+        fixture.Repository.RejectCreate = true;
+
+        var result = await fixture.Service.RegisterAsync(
+            new RegisterRequestDto("person@example.test", "StrongPassword123!", "Test Person"));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("Email is already registered.", result.Error);
+        Assert.Equal(1, fixture.Repository.CreateCount);
     }
 
     [Fact]
@@ -146,6 +160,8 @@ public sealed class AuthServiceTests
     {
         public List<User> Users { get; } = [];
         public List<RefreshToken> RefreshTokens { get; } = [];
+        public bool RejectCreate { get; set; }
+        public int CreateCount { get; private set; }
 
         public Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default) =>
             Task.FromResult(Users.SingleOrDefault(user => user.NormalizedEmail == email));
@@ -158,10 +174,13 @@ public sealed class AuthServiceTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(RefreshTokens.SingleOrDefault(token => token.TokenHash == tokenHash));
 
-        public Task AddAsync(User user, CancellationToken cancellationToken = default)
+        public Task<bool> TryCreateAsync(User user, CancellationToken cancellationToken = default)
         {
+            CreateCount++;
+            if (RejectCreate)
+                return Task.FromResult(false);
             Users.Add(user);
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
 
         public Task AddRefreshTokenAsync(

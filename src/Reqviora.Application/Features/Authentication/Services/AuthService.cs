@@ -80,8 +80,8 @@ public sealed class AuthService(
         };
         user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
 
-        await users.AddAsync(user, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (!await users.TryCreateAsync(user, cancellationToken))
+            return Result<UserProfileDto>.Failure("Email is already registered.");
         return Result<UserProfileDto>.Success(new UserProfileDto(user.Id, user.Email, user.DisplayName, user.EmailVerified));
     }
 
