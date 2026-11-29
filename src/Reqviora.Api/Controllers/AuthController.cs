@@ -12,6 +12,7 @@ namespace Reqviora.Api.Controllers;
 [ApiController]
 [Route("api/auth")]
 [EnableRateLimiting("authentication")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AuthController(IAuthService authService, ReqvioraDbContext db, EmailVerificationSender verification) : ControllerBase
 {
     [AllowAnonymous]

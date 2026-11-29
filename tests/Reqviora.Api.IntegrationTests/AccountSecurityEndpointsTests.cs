@@ -27,6 +27,31 @@ namespace Reqviora.Api.IntegrationTests;
 
 public sealed class AccountSecurityEndpointsTests
 {
+    [Theory]
+    [InlineData("/api/auth/login")]
+    [InlineData("/api/auth/refresh")]
+    public async Task Responses_containing_session_credentials_prohibit_caching(string endpoint)
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = factory.CreateClient();
+        using var login = await client.PostAsJsonAsync("/api/auth/login",
+            new { email = factory.User.Email, password = "Initial-Password-123!" });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+
+        if (endpoint == "/api/auth/login")
+        {
+            Assert.True(login.Headers.CacheControl?.NoStore ?? false);
+            return;
+        }
+
+        using var credentials = JsonDocument.Parse(await login.Content.ReadAsStringAsync());
+        var refreshToken = credentials.RootElement.GetProperty("refreshToken").GetString();
+        using var refresh = await client.PostAsJsonAsync(endpoint, new { refreshToken });
+        Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
+        Assert.True(refresh.Headers.CacheControl?.NoStore ?? false);
+    }
+
     [Fact]
     public async Task Registration_sends_verification_without_session_and_login_requires_confirmation()
     {
