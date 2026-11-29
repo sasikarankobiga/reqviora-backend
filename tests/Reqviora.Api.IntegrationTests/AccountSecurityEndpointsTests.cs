@@ -18,15 +18,59 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Reqviora.Api.Features.Authentication;
 using Reqviora.Application.Common.Interfaces;
+using Reqviora.Application.Features.Billing;
 using Reqviora.Domain.Entities;
 using Reqviora.Infrastructure.Authentication;
 using Reqviora.Infrastructure.Persistence;
+using Reqviora.Infrastructure.Services;
 using Xunit;
 
 namespace Reqviora.Api.IntegrationTests;
 
 public sealed class AccountSecurityEndpointsTests
 {
+    [Fact]
+    public async Task PayHere_callback_applies_checkout_orders_once_without_legacy_checkout_enabled()
+    {
+        var merchantSecret = Guid.NewGuid().ToString("N");
+        var options = new BillingOptions
+        {
+            Enabled = true, Sandbox = true, MerchantId = "synthetic-merchant", MerchantSecret = merchantSecret,
+            DefaultProjectPriceUsdMinor = 12_500,
+            ReturnUrl = "https://app.example.test/payment/return",
+            CancelUrl = "https://app.example.test/payment/cancel",
+            NotifyUrl = "https://api.example.test/api/billing/payhere/notify"
+        };
+        using var factory = new AccountApiFactory(billing: options);
+        using var client = factory.CreateClient();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+        var project = new Project { Name = "Checkout fixture", OwnerId = factory.User.Id };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync();
+        var checkout = await scope.ServiceProvider.GetRequiredService<IBillingService>().CreateCheckoutAsync(
+            project.Id, factory.User.Id, new BillingCheckoutContact("Test", "Buyer", "buyer@example.test",
+                "0700000000", "Test Road", "Colombo", "Sri Lanka"), default);
+
+        var signatureMessage = options.MerchantId + checkout.OrderId + "125.00USD2" +
+            Convert.ToHexString(MD5.HashData(System.Text.Encoding.UTF8.GetBytes(merchantSecret)));
+        var signature = Convert.ToHexString(MD5.HashData(System.Text.Encoding.UTF8.GetBytes(signatureMessage)));
+        foreach (var proof in new[] { new string('0', 32), signature, signature })
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["merchant_id"] = options.MerchantId, ["order_id"] = checkout.OrderId,
+                ["payment_id"] = "synthetic-payment", ["payhere_amount"] = "125.00",
+                ["payhere_currency"] = "USD", ["status_code"] = "2", ["md5sig"] = proof
+            });
+            using var response = await client.PostAsync("/api/billing/payhere/notify", form);
+            Assert.Equal(proof == signature ? HttpStatusCode.OK : HttpStatusCode.BadRequest, response.StatusCode);
+        }
+
+        Assert.Equal(checkout.PaymentId, (await db.ProjectEntitlements.AsNoTracking().SingleAsync()).PaymentOrderId);
+        Assert.Equal(1, await db.PaymentTransactions.CountAsync());
+    }
+
     [Theory]
     [InlineData("/api/projects", false, HttpStatusCode.Unauthorized)]
     [InlineData("/api/missing-route", true, HttpStatusCode.NotFound)]
@@ -661,6 +705,7 @@ public sealed class AccountSecurityEndpointsTests
         private readonly SqliteConnection _connection = new("Data Source=:memory:");
         private readonly bool _admin;
         private readonly bool _failVerificationTokenSave;
+        private readonly BillingOptions? _billing;
 
         public User User { get; } = new()
         {
@@ -673,10 +718,12 @@ public sealed class AccountSecurityEndpointsTests
         public CapturingEmailService Email { get; } = new();
         public RefreshToken RefreshToken { get; }
 
-        public AccountApiFactory(bool admin = false, bool failVerificationTokenSave = false)
+        public AccountApiFactory(
+            bool admin = false, bool failVerificationTokenSave = false, BillingOptions? billing = null)
         {
             _admin = admin;
             _failVerificationTokenSave = failVerificationTokenSave;
+            _billing = billing;
             User.PasswordHash = new PasswordHasher<User>().HashPassword(User, "Initial-Password-123!");
             RefreshToken = new RefreshToken
             {
@@ -868,6 +915,11 @@ public sealed class AccountSecurityEndpointsTests
             builder.UseSetting("AccountLinks:BaseUrl", "https://app.example.test");
             if (_admin) builder.UseSetting("Security:AdminEmails:0", User.Email);
             if (_admin) builder.UseSetting("Security:AdminEmails:1", "supervisor@example.test");
+            if (_billing is not null)
+            {
+                builder.UseSetting("Billing:Enabled", "true");
+                builder.UseSetting("Billing:PayHere:NotificationsEnabled", "false");
+            }
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IHostedService>();
@@ -881,6 +933,8 @@ public sealed class AccountSecurityEndpointsTests
                     if (_failVerificationTokenSave) options.AddInterceptors(new VerificationTokenSaveFailure());
                 });
                 services.AddSingleton<IEmailService>(Email);
+                if (_billing is not null)
+                    services.AddSingleton(Microsoft.Extensions.Options.Options.Create(_billing));
             });
         }
 

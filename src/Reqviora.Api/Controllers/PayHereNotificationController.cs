@@ -13,6 +13,7 @@ namespace Reqviora.Api.Controllers;
     Location = ResponseCacheLocation.None)]
 public sealed class PayHereNotificationController(
     IPaymentNotificationService payments,
+    IBillingService billing,
     IConfiguration configuration,
     IWebHostEnvironment environment) : ControllerBase
 {
@@ -25,24 +26,11 @@ public sealed class PayHereNotificationController(
     public async Task<IActionResult> Notify(
         CancellationToken cancellationToken)
     {
-        if (!environment.IsDevelopment() ||
-            !configuration.GetValue(
-                "Billing:PayHere:NotificationsEnabled", false))
-        {
+        var legacyEnabled = environment.IsDevelopment() &&
+            configuration.GetValue("Billing:PayHere:NotificationsEnabled", false);
+        var checkoutEnabled = configuration.GetValue("Billing:Enabled", false);
+        if (!legacyEnabled && !checkoutEnabled)
             return StatusCode(503);
-        }
-
-        var merchantId =
-            configuration["Billing:PayHere:MerchantId"];
-
-        var merchantSecret =
-            configuration["Billing:PayHere:MerchantSecret"];
-
-        if (string.IsNullOrWhiteSpace(merchantId) ||
-            string.IsNullOrWhiteSpace(merchantSecret))
-        {
-            return StatusCode(503);
-        }
 
         if (!Request.HasFormContentType)
             return StatusCode(415);
@@ -70,11 +58,39 @@ public sealed class PayHereNotificationController(
             }
         }
 
+        var orderId = form["order_id"].ToString();
+        if (orderId.StartsWith("REQ-", StringComparison.Ordinal))
+        {
+            if (!checkoutEnabled)
+                return StatusCode(503);
+            try
+            {
+                await billing.ProcessNotificationAsync(
+                    new PayHereNotification(form["merchant_id"].ToString(), orderId,
+                        form["payment_id"].ToString(), form["payhere_amount"].ToString(),
+                        form["payhere_currency"].ToString(), form["status_code"].ToString(),
+                        form["md5sig"].ToString(), form["method"].ToString(),
+                        form["status_message"].ToString()), cancellationToken);
+                return Ok();
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return BadRequest();
+            }
+        }
+
+        if (!legacyEnabled)
+            return StatusCode(503);
+        var merchantId = configuration["Billing:PayHere:MerchantId"];
+        var merchantSecret = configuration["Billing:PayHere:MerchantSecret"];
+        if (string.IsNullOrWhiteSpace(merchantId) || string.IsNullOrWhiteSpace(merchantSecret))
+            return StatusCode(503);
+
         var notification = PayHereNotificationValidator.Validate(
             merchantId,
             merchantSecret,
             form["merchant_id"].ToString(),
-            form["order_id"].ToString(),
+            orderId,
             form["payment_id"].ToString(),
             form["payhere_amount"].ToString(),
             form["payhere_currency"].ToString(),
