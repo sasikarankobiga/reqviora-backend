@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -18,6 +19,7 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             var (status, title) = exception switch
             {
                 DbUpdateConcurrencyException => (HttpStatusCode.Conflict, "The resource changed. Reload and retry."),
+                _ when HasTransientDatabaseFailure(exception) => (HttpStatusCode.ServiceUnavailable, "The service is temporarily unavailable. Try again later."),
                 UnauthorizedAccessException => (HttpStatusCode.Forbidden, "Project access is denied."),
                 KeyNotFoundException => (HttpStatusCode.NotFound, "The requested resource was not found."),
                 ArgumentException => (HttpStatusCode.BadRequest, "The request content is invalid."),
@@ -27,6 +29,8 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
 
             if (status == HttpStatusCode.InternalServerError)
                 logger.LogError(exception, "Unhandled request failure");
+            else if (status == HttpStatusCode.ServiceUnavailable)
+                logger.LogWarning("Request unavailable because of a transient database failure");
             else
                 logger.LogInformation("Request rejected with {StatusCode}: {Reason}", (int)status, title);
 
@@ -42,5 +46,16 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             problem.Extensions["correlationId"] = context.TraceIdentifier;
             await context.Response.WriteAsync(JsonSerializer.Serialize(problem), context.RequestAborted);
         }
+    }
+
+    private static bool HasTransientDatabaseFailure(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is DbException { IsTransient: true })
+                return true;
+        }
+
+        return false;
     }
 }
