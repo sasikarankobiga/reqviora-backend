@@ -22,6 +22,34 @@ public sealed class ProjectDraftServiceTests
 {
     public static IEnumerable<object[]> Providers() => PersistenceDatabase.Providers();
 
+    [Theory]
+    [MemberData(nameof(Providers))]
+    public async Task V10_editor_state_round_trips_without_bypassing_approval(string provider)
+    {
+        await using var database = await PersistenceDatabase.CreateAsync(provider);
+        await using var db = database.Open();
+        var (owner, project) = await SeedProjectAsync(db);
+        var service = new ProjectDraftService(db, new FixtureReviewStore());
+        const string payload = """
+            {"studioV7":{"theme":{"primary":"#6750A4"},"screens":[{"id":"s1","x":40,"y":80}],"components":[{"id":"c1","screenId":"s1","children":[]}],"navigation":{"entryScreenId":"s1","routes":[]},"interactions":[],"preview":{"device":"desktop"}}}
+            """;
+        var saved = await service.SaveAsync(project.Id, owner.Id, payload, null);
+        var token = saved.ConcurrencyToken;
+        await using var fresh = database.Open();
+        var reader = new ProjectDraftService(fresh, new FixtureReviewStore());
+        var restored = await reader.ResumeAsync(project.Id, owner.Id);
+        Assert.NotNull(restored);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(payload), JsonNode.Parse(restored.DraftJson)));
+        var edited = await reader.SaveAsync(project.Id, owner.Id, payload, token);
+        await using var stale = database.Open();
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+            new ProjectDraftService(stale, new FixtureReviewStore()).SaveAsync(project.Id, owner.Id, "{}", token));
+        var validation = await reader.ValidateAsync(project.Id, owner.Id, edited.ConcurrencyToken);
+        Assert.False(validation.Passed);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            reader.ApproveAsync(project.Id, owner.Id, edited.ConcurrencyToken, validation.Id));
+    }
+
     [Fact]
     public async Task Second_brain_renders_typed_builder_theme_audience_and_assets()
     {

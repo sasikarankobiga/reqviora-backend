@@ -1,0 +1,15 @@
+# V10 backend verification report
+
+This is a record of observed CI evidence, not a declaration that all changes are release-ready.
+
+| Commit | GitHub Actions run | Observed result |
+| --- | --- | --- |
+| b7556d2 | 46858227374 | Passed; documentation placeholders corrected the earlier secret-scan failure |
+| fd85a69 | 46859274070 | Secret scan passed; build/test job failed in an existing concurrent billing callback test with PostgreSQL deadlock 40P01 |
+| dea15b6 | 46859487200 | Passed; includes V10 draft regression and provider migrations |
+| 082009e | 46860459591 | Profile API implementation; CI result not yet confirmed when this report was written |
+| db82bf7 | 46860596377 | Profile integration regression; CI result not yet confirmed when this report was written |
+
+The failed run at fd85a69 reported 31 application tests passed, 145 infrastructure tests passed and 1 failed, and 203 API integration tests passed. The later successful migration run demonstrates the failure did not reproduce on that run; it does not establish that the concurrent billing issue is permanently resolved.
+
+Check the current branch Actions runs for final evidence. No live provider requests, shared database migrations or local Flutter end-to-end tests were performed as part of the remote changes. Do not report a passing test count for a pending run.

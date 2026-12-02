@@ -9,6 +9,8 @@ public sealed class User : AggregateRoot, IBusinessReference
     public string NormalizedEmail { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
+    public string? ProfileImageStoragePath { get; set; }
+    public string? ProfileImageMediaType { get; set; }
     public bool EmailVerified { get; set; }
     public Guid? RoleId { get; set; }
     public bool MfaEnabled { get; set; }

@@ -700,6 +700,100 @@ public sealed class AccountSecurityEndpointsTests
         Assert.Equal(HttpStatusCode.BadRequest, selfDisable.StatusCode);
     }
 
+    [Fact]
+    public async Task Profile_image_lifecycle_is_private_and_preserves_profile_contract()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = factory.AuthenticatedClient();
+        using var other = factory.AuthenticatedClient(factory.AddRegularUserWithRefresh().User);
+        using var anonymous = factory.CreateClient();
+        const string route = "/api/users/me/profile-image";
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZkAAAAASUVORK5CYII=");
+        MultipartFormDataContent Form(byte[] bytes, string type = "image/png")
+        {
+            var form = new MultipartFormDataContent();
+            var part = new ByteArrayContent(bytes);
+            part.Headers.ContentType = new MediaTypeHeaderValue(type);
+            form.Add(part, "file", "untrusted.png");
+            return form;
+        }
+
+        using var anonymousGet = await anonymous.GetAsync(route);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymousGet.StatusCode);
+        using var anonymousForm = Form(png);
+        using var anonymousPost = await anonymous.PostAsync(route, anonymousForm);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymousPost.StatusCode);
+        using var anonymousDelete = await anonymous.DeleteAsync(route);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymousDelete.StatusCode);
+
+        using var badForm = Form(new byte[32]);
+        using var bad = await client.PostAsync(route, badForm);
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        using var mismatchForm = Form(png, "image/jpeg");
+        using var mismatch = await client.PostAsync(route, mismatchForm);
+        Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
+        using var largeForm = Form(new byte[2 * 1024 * 1024 + 1]);
+        using var large = await client.PostAsync(route, largeForm);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, large.StatusCode);
+        Assert.Empty(factory.ProfileStorage.Objects);
+
+        using var form = Form(png);
+        using var uploaded = await client.PostAsync(route, form);
+        Assert.True(uploaded.IsSuccessStatusCode, await uploaded.Content.ReadAsStringAsync());
+        var first = factory.ReadUser().ProfileImageStoragePath;
+        Assert.NotNull(first);
+        using var profile = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync());
+        Assert.Equal(factory.User.Id, profile.RootElement.GetProperty("userId").GetGuid());
+        Assert.True(Uri.TryCreate(profile.RootElement.GetProperty("avatarUrl").GetString(), UriKind.Absolute, out _));
+        using var image = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, image.StatusCode);
+        Assert.Equal("image/png", image.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(png, await image.Content.ReadAsByteArrayAsync());
+
+        using var otherGet = await other.GetAsync(route);
+        Assert.Equal(HttpStatusCode.NotFound, otherGet.StatusCode);
+        using var otherDelete = await other.DeleteAsync(route);
+        Assert.Equal(HttpStatusCode.NoContent, otherDelete.StatusCode);
+        Assert.Equal(first, factory.ReadUser().ProfileImageStoragePath);
+
+        using var replacement = Form(png);
+        using var replaced = await client.PostAsync(route, replacement);
+        Assert.Equal(HttpStatusCode.OK, replaced.StatusCode);
+        Assert.NotEqual(first, factory.ReadUser().ProfileImageStoragePath);
+        Assert.False(factory.ProfileStorage.Objects.ContainsKey(first!));
+        Assert.Single(factory.ProfileStorage.Objects);
+
+        using var deleted = await client.DeleteAsync(route);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Null(factory.ReadUser().ProfileImageStoragePath);
+        Assert.Empty(factory.ProfileStorage.Objects);
+        using var missing = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    private sealed class ProfileTestStorage : IFileStorageService
+    {
+        public Dictionary<string, byte[]> Objects { get; } = new();
+        public async Task<string> SaveAsync(Stream content, string fileName, CancellationToken cancellationToken = default)
+        {
+            using var buffer = new MemoryStream();
+            await content.CopyToAsync(buffer, cancellationToken);
+            var key = Guid.NewGuid().ToString("N") + Path.GetExtension(fileName);
+            Objects.Add(key, buffer.ToArray());
+            return key;
+        }
+        public Task<Stream> OpenReadAsync(string storagePath, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Stream>(new MemoryStream(Objects[storagePath]));
+        public Task DeleteAsync(string storagePath, CancellationToken cancellationToken = default)
+        {
+            Objects.Remove(storagePath);
+            return Task.CompletedTask;
+        }
+        public Task<Uri?> CreateSignedReadUrlAsync(string storagePath, TimeSpan lifetime, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Uri?>(null);
+    }
+
     private sealed class AccountApiFactory : WebApplicationFactory<Program>
     {
         private readonly SqliteConnection _connection = new("Data Source=:memory:");
@@ -716,6 +810,7 @@ public sealed class AccountSecurityEndpointsTests
         };
 
         public CapturingEmailService Email { get; } = new();
+        public ProfileTestStorage ProfileStorage { get; } = new();
         public RefreshToken RefreshToken { get; }
 
         public AccountApiFactory(
@@ -933,6 +1028,8 @@ public sealed class AccountSecurityEndpointsTests
                     if (_failVerificationTokenSave) options.AddInterceptors(new VerificationTokenSaveFailure());
                 });
                 services.AddSingleton<IEmailService>(Email);
+                services.RemoveAll<IFileStorageService>();
+                services.AddSingleton<IFileStorageService>(ProfileStorage);
                 if (_billing is not null)
                     services.AddSingleton(Microsoft.Extensions.Options.Options.Create(_billing));
             });

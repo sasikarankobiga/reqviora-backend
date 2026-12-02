@@ -2488,6 +2488,15 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasMaxLength(512)
                         .HasColumnType("nvarchar(512)");
 
+                    b.Property<string>("ProfileImageMediaType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ProfileImageStoragePath")
+                        .IsConcurrencyToken()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<string>("RecoveryCodeHashes")
                         .IsConcurrencyToken()
                         .HasColumnType("nvarchar(max)");
