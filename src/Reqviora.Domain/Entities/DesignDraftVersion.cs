@@ -2,8 +2,9 @@ using Reqviora.Domain.Common;
 
 namespace Reqviora.Domain.Entities;
 
-public sealed class DesignDraftVersion : BaseEntity
+public sealed class DesignDraftVersion : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid ProjectDraftId { get; init; }
     public Guid ProjectId { get; init; }
     public int Version { get; init; }

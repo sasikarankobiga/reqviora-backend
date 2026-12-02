@@ -15,6 +15,7 @@ var builder = WebApplication.CreateBuilder(args);
 ProductionConfigurationValidator.Validate(builder.Configuration, builder.Environment);
 
 builder.Services.AddControllers();
+builder.Services.AddScoped<Reqviora.Api.Features.Billing.ProjectPaymentGateFilter>();
 builder.Services.AddProblemDetails();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -98,13 +99,24 @@ builder.Services.AddCors(options =>
 builder.Services.AddApplication();
 builder.Services.AddScoped<ReviewApiDecisionBoundary>();
 builder.Services.AddScoped<Reqviora.Api.Features.Authentication.EmailVerificationSender>();
-builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 
 if (builder.Configuration.GetValue("ForwardedHeaders:Enabled", false))
     app.UseForwardedHeaders();
 app.UseMiddleware<CorrelationIdMiddleware>();
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        if (context.Request.Path.StartsWithSegments("/api"))
+            context.Response.Headers.CacheControl = "no-store";
+        return Task.CompletedTask;
+    });
+    await next(context);
+});
 app.UseMiddleware<AuditMiddleware>();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 

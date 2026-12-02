@@ -12,6 +12,7 @@ namespace Reqviora.Api.Controllers;
 [ApiController]
 [Route("api/auth")]
 [EnableRateLimiting("authentication")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AuthController(IAuthService authService, ReqvioraDbContext db, EmailVerificationSender verification) : ControllerBase
 {
     [AllowAnonymous]
@@ -27,7 +28,8 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
         var user = await db.Users.SingleAsync(x => x.Id == profile.UserId, cancellationToken);
         var sent = await verification.SendAsync(user, cancellationToken);
         return StatusCode(StatusCodes.Status201Created,
-            new RegistrationResponseDto(profile.UserId, profile.Email, profile.DisplayName, profile.EmailVerified, sent));
+            new RegistrationResponseDto(profile.UserId, profile.Email, profile.DisplayName, profile.EmailVerified, sent,
+                profile.ReferenceId));
     }
 
     [AllowAnonymous]

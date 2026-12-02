@@ -20,14 +20,7 @@ namespace Reqviora.Infrastructure.Tests;
 
 public sealed class ProjectDraftServiceTests
 {
-    public static IEnumerable<object[]> Providers()
-    {
-        yield return ["sqlite"];
-        if (Environment.GetEnvironmentVariable("REQVIORA_TEST_POSTGRES") is not null)
-            yield return ["postgres"];
-        if (Environment.GetEnvironmentVariable("REQVIORA_TEST_SQLSERVER") is not null)
-            yield return ["sqlserver"];
-    }
+    public static IEnumerable<object[]> Providers() => PersistenceDatabase.Providers();
 
     [Fact]
     public async Task Second_brain_renders_typed_builder_theme_audience_and_assets()
@@ -51,7 +44,11 @@ public sealed class ProjectDraftServiceTests
             Guid.NewGuid(), 1, null, Guid.NewGuid(), DateTimeOffset.UtcNow, Guid.NewGuid(), DateTimeOffset.UtcNow,
             draftJson, new BlueprintDocument { ProjectId = projectId, BlueprintId = "BP-1", Revision = 1 });
 
-        var package = SecondBrainPackageBuilder.Build(snapshot);
+        var package = SecondBrainPackageBuilder.Build(snapshot with
+        {
+            ProjectReferenceId = "PRJ-000001",
+            RevisionReferenceId = "VER-000002"
+        });
 
         using var archive = new ZipArchive(new MemoryStream(package.Archive), ZipArchiveMode.Read);
         using var tokens = new StreamReader(archive.GetEntry("design-tokens.md")!.Open());
@@ -60,7 +57,15 @@ public sealed class ProjectDraftServiceTests
         Assert.Contains("Product teams", await audience.ReadToEndAsync());
         using var assets = JsonDocument.Parse(archive.GetEntry("asset-manifest.json")!.Open());
         Assert.Equal("ASSET-1", assets.RootElement[0].GetProperty("id").GetString());
+        using var manifest = JsonDocument.Parse(package.ManifestJson);
+        Assert.Equal("PRJ-000001", manifest.RootElement.GetProperty("projectReferenceId").GetString());
+        Assert.Equal("VER-000002", manifest.RootElement.GetProperty("revisionReferenceId").GetString());
+        using var exportedProject = JsonDocument.Parse(archive.GetEntry("project.json")!.Open());
+        Assert.Equal(projectId, exportedProject.RootElement.GetProperty("projectId").GetGuid());
+        Assert.Equal("PRJ-000001", exportedProject.RootElement.GetProperty("projectReferenceId").GetString());
         Assert.True(SecondBrainPackageBuilder.Verify(package, projectId, snapshot.RevisionId));
+        Assert.True(SecondBrainPackageBuilder.Verify(
+            SecondBrainPackageBuilder.Build(snapshot), projectId, snapshot.RevisionId));
     }
 
     [Theory]

@@ -12,19 +12,130 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Reqviora.Api.Features.Authentication;
 using Reqviora.Application.Common.Interfaces;
+using Reqviora.Application.Features.Billing;
 using Reqviora.Domain.Entities;
 using Reqviora.Infrastructure.Authentication;
 using Reqviora.Infrastructure.Persistence;
+using Reqviora.Infrastructure.Services;
 using Xunit;
 
 namespace Reqviora.Api.IntegrationTests;
 
 public sealed class AccountSecurityEndpointsTests
 {
+    [Fact]
+    public async Task PayHere_callback_applies_checkout_orders_once_without_legacy_checkout_enabled()
+    {
+        var merchantSecret = Guid.NewGuid().ToString("N");
+        var options = new BillingOptions
+        {
+            Enabled = true, Sandbox = true, MerchantId = "synthetic-merchant", MerchantSecret = merchantSecret,
+            DefaultProjectPriceUsdMinor = 12_500,
+            ReturnUrl = "https://app.example.test/payment/return",
+            CancelUrl = "https://app.example.test/payment/cancel",
+            NotifyUrl = "https://api.example.test/api/billing/payhere/notify"
+        };
+        using var factory = new AccountApiFactory(billing: options);
+        using var client = factory.CreateClient();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+        var project = new Project { Name = "Checkout fixture", OwnerId = factory.User.Id };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync();
+        var checkout = await scope.ServiceProvider.GetRequiredService<IBillingService>().CreateCheckoutAsync(
+            project.Id, factory.User.Id, new BillingCheckoutContact("Test", "Buyer", "buyer@example.test",
+                "0700000000", "Test Road", "Colombo", "Sri Lanka"), default);
+
+        var signatureMessage = options.MerchantId + checkout.OrderId + "125.00USD2" +
+            Convert.ToHexString(MD5.HashData(System.Text.Encoding.UTF8.GetBytes(merchantSecret)));
+        var signature = Convert.ToHexString(MD5.HashData(System.Text.Encoding.UTF8.GetBytes(signatureMessage)));
+        foreach (var proof in new[] { new string('0', 32), signature, signature })
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["merchant_id"] = options.MerchantId, ["order_id"] = checkout.OrderId,
+                ["payment_id"] = "synthetic-payment", ["payhere_amount"] = "125.00",
+                ["payhere_currency"] = "USD", ["status_code"] = "2", ["md5sig"] = proof
+            });
+            using var response = await client.PostAsync("/api/billing/payhere/notify", form);
+            Assert.Equal(proof == signature ? HttpStatusCode.OK : HttpStatusCode.BadRequest, response.StatusCode);
+        }
+
+        Assert.Equal(checkout.PaymentId, (await db.ProjectEntitlements.AsNoTracking().SingleAsync()).PaymentOrderId);
+        Assert.Equal(1, await db.PaymentTransactions.CountAsync());
+    }
+
+    [Theory]
+    [InlineData("/api/projects", false, HttpStatusCode.Unauthorized)]
+    [InlineData("/api/missing-route", true, HttpStatusCode.NotFound)]
+    public async Task Api_error_responses_prohibit_storage_and_content_sniffing(
+        string route, bool authenticated, HttpStatusCode expectedStatus)
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = authenticated ? factory.AuthenticatedClient() : factory.CreateClient();
+        using var response = await client.GetAsync(route);
+
+        Assert.Equal(expectedStatus, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore ?? false);
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+    }
+
+    [Fact]
+    public async Task Request_audit_does_not_save_uncommitted_business_changes()
+    {
+        using var factory = new AccountApiFactory();
+        using var request = factory.Services.CreateScope();
+        var db = request.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+        var middleware = new Reqviora.Api.Middleware.AuditMiddleware(async _ =>
+        {
+            var user = await db.Users.SingleAsync(item => item.Id == factory.User.Id);
+            user.DisplayName = "Uncommitted request change";
+        });
+        var context = new DefaultHttpContext { RequestServices = request.ServiceProvider };
+        context.Request.Method = "POST";
+        context.Request.Path = "/api/test-audit";
+        await middleware.InvokeAsync(context,
+            request.ServiceProvider.GetRequiredService<IServiceScopeFactory>(),
+            TimeProvider.System,
+            request.ServiceProvider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Reqviora.Api.Middleware.AuditMiddleware>.Instance);
+
+        Assert.Equal(factory.User.DisplayName, factory.ReadUser().DisplayName);
+        Assert.Contains(factory.ReadAuditEvents(), item => item.Path == "/api/test-audit");
+    }
+
+    [Theory]
+    [InlineData("/api/auth/login")]
+    [InlineData("/api/auth/refresh")]
+    public async Task Responses_containing_session_credentials_prohibit_caching(string endpoint)
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = factory.CreateClient();
+        using var login = await client.PostAsJsonAsync("/api/auth/login",
+            new { email = factory.User.Email, password = "Initial-Password-123!" });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+
+        if (endpoint == "/api/auth/login")
+        {
+            Assert.True(login.Headers.CacheControl?.NoStore ?? false);
+            return;
+        }
+
+        using var credentials = JsonDocument.Parse(await login.Content.ReadAsStringAsync());
+        var refreshToken = credentials.RootElement.GetProperty("refreshToken").GetString();
+        using var refresh = await client.PostAsJsonAsync(endpoint, new { refreshToken });
+        Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
+        Assert.True(refresh.Headers.CacheControl?.NoStore ?? false);
+    }
+
     [Fact]
     public async Task Registration_sends_verification_without_session_and_login_requires_confirmation()
     {
@@ -45,6 +156,101 @@ public sealed class AccountSecurityEndpointsTests
         Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
         using var login = await client.PostAsJsonAsync("/api/auth/login", credentials);
         Assert.True(login.StatusCode == HttpStatusCode.OK, await login.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("SMTP_550", false)]
+    [InlineData("SMTP_TIMEOUT", true)]
+    public async Task Registration_preserves_unverified_account_and_allows_resend_after_delivery_failure(
+        string errorCode, bool isTransient)
+    {
+        using var factory = new AccountApiFactory();
+        factory.Email.NextFailure = new EmailDeliveryException(errorCode, isTransient);
+        using var client = factory.CreateClient();
+        const string email = "delivery-failure@example.test";
+        var request = new { email, password = "Initial-Password-123!", displayName = "Delivery Test" };
+
+        using var registered = await client.PostAsJsonAsync("/api/auth/register", request);
+        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
+        using var body = JsonDocument.Parse(await registered.Content.ReadAsStringAsync());
+        Assert.False(body.RootElement.GetProperty("verificationEmailSent").GetBoolean());
+        Assert.False(body.RootElement.GetProperty("emailVerified").GetBoolean());
+        Assert.Equal(0, factory.Email.Count);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+        var user = Assert.Single(await db.Users.AsNoTracking()
+            .Where(x => x.NormalizedEmail == email.ToUpperInvariant()).ToListAsync());
+        Assert.Equal(body.RootElement.GetProperty("userId").GetGuid(), user.Id);
+        Assert.False(user.EmailVerified);
+        var failedToken = Assert.Single(await db.AccountActionTokens.AsNoTracking()
+            .Where(x => x.UserId == user.Id).ToListAsync());
+        Assert.Equal(AccountActionPurpose.EmailVerification, failedToken.Purpose);
+        Assert.NotNull(failedToken.ConsumedAt);
+
+        using var blocked = await client.PostAsJsonAsync("/api/auth/login", request);
+        Assert.Equal(HttpStatusCode.Unauthorized, blocked.StatusCode);
+        using var resend = await client.PostAsJsonAsync("/api/account-security/email-verification/resend", new { email });
+        Assert.Equal(HttpStatusCode.Accepted, resend.StatusCode);
+        Assert.Equal(1, factory.Email.Count);
+        using var confirmed = await client.PostAsJsonAsync("/api/account-security/email-verification/confirm",
+            new { token = factory.Email.LastToken() });
+        Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
+        Assert.True(await db.Users.AsNoTracking().Where(x => x.Id == user.Id).Select(x => x.EmailVerified).SingleAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Registration_rejects_normalized_duplicates(bool verified)
+    {
+        using var factory = new AccountApiFactory();
+        if (verified) factory.VerifySeedUser();
+        using var client = factory.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            email = $"  {factory.User.Email.ToUpperInvariant()}  ",
+            password = "Initial-Password-123!",
+            displayName = "Duplicate Test"
+        });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("Email is already registered.", body.RootElement.GetProperty("title").GetString());
+        Assert.Equal(0, factory.Email.Count);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+        Assert.Equal(factory.User.Id, (await db.Users.AsNoTracking().SingleAsync()).Id);
+        Assert.Equal(verified, factory.ReadUser().EmailVerified);
+    }
+
+    [Fact]
+    public async Task Registration_does_not_report_success_if_verification_token_persistence_fails()
+    {
+        using var factory = new AccountApiFactory(failVerificationTokenSave: true);
+        using var client = factory.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            email = "token-save-failure@example.test",
+            password = "Initial-Password-123!",
+            displayName = "Persistence Test"
+        });
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(0, factory.Email.Count);
+    }
+
+    [Fact]
+    public async Task Delivery_cancellation_propagates_from_verification_sender()
+    {
+        using var factory = new AccountApiFactory();
+        using var cancellation = new CancellationTokenSource();
+        factory.Email.BeforeSend = cancellation.Cancel;
+        using var scope = factory.Services.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<EmailVerificationSender>();
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => sender.SendAsync(factory.User, cancellation.Token));
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        Assert.Equal(0, factory.Email.Count);
     }
 
     [Fact]
@@ -401,10 +607,33 @@ public sealed class AccountSecurityEndpointsTests
     }
 
     [Fact]
+    public async Task User_can_revoke_one_owned_session_without_revoking_another()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        var secondSession = factory.AddSession(factory.User);
+        using var first = factory.AuthenticatedSessionClient(factory.User, factory.RefreshToken.Id);
+        using var second = factory.AuthenticatedSessionClient(factory.User, secondSession.Id);
+
+        var sessionsText = await first.GetStringAsync("/api/account-security/sessions");
+        Assert.Contains(factory.RefreshToken.Id.ToString(), sessionsText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(secondSession.Id.ToString(), sessionsText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("tokenHash", sessionsText, StringComparison.OrdinalIgnoreCase);
+
+        using var revoke = await first.DeleteAsync($"/api/account-security/sessions/{secondSession.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
+        using var revoked = await second.GetAsync("/api/users/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+        using var stillActive = await first.GetAsync("/api/users/me");
+        Assert.Equal(HttpStatusCode.OK, stillActive.StatusCode);
+    }
+
+    [Fact]
     public async Task Admin_dashboard_users_projects_and_audits_are_role_protected_and_paginated()
     {
         using var adminFactory = new AccountApiFactory(admin: true);
         adminFactory.VerifySeedUser();
+        adminFactory.EnableSeedMfa();
         adminFactory.SeedAdminData();
         using var anonymous = adminFactory.CreateClient();
         using var unauthorized = await anonymous.GetAsync("/api/admin/dashboard");
@@ -416,6 +645,12 @@ public sealed class AccountSecurityEndpointsTests
         using var forbidden = await nonAdmin.GetAsync("/api/admin/dashboard");
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
 
+        using var noMfaFactory = new AccountApiFactory(admin: true);
+        noMfaFactory.VerifySeedUser();
+        using var noMfaAdmin = noMfaFactory.AuthenticatedClient();
+        using var mfaForbidden = await noMfaAdmin.GetAsync("/api/admin/dashboard");
+        Assert.Equal(HttpStatusCode.Forbidden, mfaForbidden.StatusCode);
+
         using var admin = adminFactory.AuthenticatedClient();
         using var dashboard = await admin.GetAsync("/api/admin/dashboard");
         Assert.True(dashboard.StatusCode == HttpStatusCode.OK, await dashboard.Content.ReadAsStringAsync());
@@ -424,7 +659,10 @@ public sealed class AccountSecurityEndpointsTests
         Assert.Contains("account@example.test", await users.Content.ReadAsStringAsync());
         using var projects = await admin.GetAsync("/api/admin/projects?page=1&pageSize=10");
         Assert.True(projects.StatusCode == HttpStatusCode.OK, await projects.Content.ReadAsStringAsync());
-        Assert.Contains("Admin project", await projects.Content.ReadAsStringAsync());
+        var projectDirectory = await projects.Content.ReadAsStringAsync();
+        Assert.Contains("Admin project", projectDirectory);
+        Assert.DoesNotContain("Visible to administrators", projectDirectory, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("ownerEmail", projectDirectory, StringComparison.OrdinalIgnoreCase);
         using var audits = await admin.GetAsync("/api/admin/audit-events?page=1&pageSize=10");
         Assert.True(audits.StatusCode == HttpStatusCode.OK, await audits.Content.ReadAsStringAsync());
         using var invalidPage = await admin.GetAsync("/api/admin/users?pageSize=101");
@@ -436,6 +674,7 @@ public sealed class AccountSecurityEndpointsTests
     {
         using var factory = new AccountApiFactory(admin: true);
         factory.VerifySeedUser();
+        factory.EnableSeedMfa();
         var target = factory.AddRegularUserWithRefresh();
         using var targetClient = factory.AuthenticatedClient(target.User);
         using var admin = factory.AuthenticatedClient();
@@ -465,6 +704,8 @@ public sealed class AccountSecurityEndpointsTests
     {
         private readonly SqliteConnection _connection = new("Data Source=:memory:");
         private readonly bool _admin;
+        private readonly bool _failVerificationTokenSave;
+        private readonly BillingOptions? _billing;
 
         public User User { get; } = new()
         {
@@ -477,9 +718,12 @@ public sealed class AccountSecurityEndpointsTests
         public CapturingEmailService Email { get; } = new();
         public RefreshToken RefreshToken { get; }
 
-        public AccountApiFactory(bool admin = false)
+        public AccountApiFactory(
+            bool admin = false, bool failVerificationTokenSave = false, BillingOptions? billing = null)
         {
             _admin = admin;
+            _failVerificationTokenSave = failVerificationTokenSave;
+            _billing = billing;
             User.PasswordHash = new PasswordHasher<User>().HashPassword(User, "Initial-Password-123!");
             RefreshToken = new RefreshToken
             {
@@ -505,6 +749,31 @@ public sealed class AccountSecurityEndpointsTests
             client.DefaultRequestHeaders.Authorization =
                 new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(authenticatedUser ?? User).Token);
             return client;
+        }
+
+        public HttpClient AuthenticatedSessionClient(User user, Guid sessionId)
+        {
+            var client = CreateClient();
+            using var scope = Services.CreateScope();
+            var tokens = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+                "Bearer", tokens.CreateAccessToken(user, sessionId).Token);
+            return client;
+        }
+
+        public RefreshToken AddSession(User user)
+        {
+            using var scope = Services.CreateScope();
+            var token = new RefreshToken
+            {
+                UserId = user.Id,
+                TokenHash = Convert.ToHexString(SHA256.HashData(Guid.NewGuid().ToByteArray())),
+                ExpiresAt = DateTimeOffset.UtcNow.AddDays(1)
+            };
+            var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+            db.RefreshTokens.Add(token);
+            db.SaveChanges();
+            return token;
         }
 
         public User ReadUser()
@@ -646,6 +915,11 @@ public sealed class AccountSecurityEndpointsTests
             builder.UseSetting("AccountLinks:BaseUrl", "https://app.example.test");
             if (_admin) builder.UseSetting("Security:AdminEmails:0", User.Email);
             if (_admin) builder.UseSetting("Security:AdminEmails:1", "supervisor@example.test");
+            if (_billing is not null)
+            {
+                builder.UseSetting("Billing:Enabled", "true");
+                builder.UseSetting("Billing:PayHere:NotificationsEnabled", "false");
+            }
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IHostedService>();
@@ -653,8 +927,14 @@ public sealed class AccountSecurityEndpointsTests
                 services.RemoveAll<IDbContextOptionsConfiguration<ReqvioraDbContext>>();
                 services.RemoveAll<ReqvioraDbContext>();
                 services.RemoveAll<IEmailService>();
-                services.AddDbContext<ReqvioraDbContext>(options => options.UseSqlite(_connection));
+                services.AddDbContext<ReqvioraDbContext>(options =>
+                {
+                    options.UseSqlite(_connection);
+                    if (_failVerificationTokenSave) options.AddInterceptors(new VerificationTokenSaveFailure());
+                });
                 services.AddSingleton<IEmailService>(Email);
+                if (_billing is not null)
+                    services.AddSingleton(Microsoft.Extensions.Options.Options.Create(_billing));
             });
         }
 
@@ -662,6 +942,18 @@ public sealed class AccountSecurityEndpointsTests
         {
             base.Dispose(disposing);
             if (disposing) _connection.Dispose();
+        }
+    }
+
+    private sealed class VerificationTokenSaveFailure : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<AccountActionToken>().Any(entry =>
+                entry.State == EntityState.Added && entry.Entity.Purpose == AccountActionPurpose.EmailVerification))
+                throw new DbUpdateException("Simulated isolated verification token persistence failure.");
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
         }
     }
 
@@ -697,6 +989,8 @@ public sealed class AccountSecurityEndpointsTests
     public sealed class CapturingEmailService : IEmailService
     {
         private readonly List<string> _bodies = [];
+        public EmailDeliveryException? NextFailure { get; set; }
+        public Action? BeforeSend { get; set; }
         public int Count => _bodies.Count;
         public string LastBody() => _bodies[^1];
 
@@ -706,6 +1000,13 @@ public sealed class AccountSecurityEndpointsTests
             string body,
             CancellationToken cancellationToken = default)
         {
+            BeforeSend?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (NextFailure is { } failure)
+            {
+                NextFailure = null;
+                return Task.FromException(failure);
+            }
             _bodies.Add(body);
             return Task.CompletedTask;
         }

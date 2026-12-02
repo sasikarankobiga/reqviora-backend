@@ -41,9 +41,20 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
         Guid id,
         Guid ownerId,
         CancellationToken cancellationToken = default) =>
-        db.AiJobs.AsNoTracking().SingleOrDefaultAsync(
+        WithProjectAccess(db.AiJobs.AsNoTracking(), write: false).SingleOrDefaultAsync(
             job => job.Id == id && job.OwnerId == ownerId,
             cancellationToken);
+
+    public Task<bool> CanExecuteAsync(Guid id, string leaseOwner, CancellationToken cancellationToken = default) =>
+        WithProjectAccess(db.AiJobs, write: true).AnyAsync(job => job.Id == id &&
+            job.State == AiJobState.Running && job.LeaseOwner == leaseOwner &&
+            job.CancellationRequestedAt == null, cancellationToken);
+
+    private IQueryable<AiJob> WithProjectAccess(IQueryable<AiJob> jobs, bool write) =>
+        jobs.Where(job => db.Users.Any(user => user.Id == job.OwnerId && !user.IsDisabled) &&
+            (db.Projects.Any(project => project.Id == job.ProjectId && project.OwnerId == job.OwnerId) ||
+             db.ProjectMembers.Any(member => member.ProjectId == job.ProjectId && member.UserId == job.OwnerId &&
+                 (!write || member.Role == ProjectMemberRoles.Editor))));
 
     public async Task<AiJob?> TryLeaseNextAsync(
         string leaseOwner,
@@ -115,7 +126,7 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
         string result,
         DateTimeOffset completedAt,
         CancellationToken cancellationToken = default) =>
-        await db.AiJobs
+        await WithProjectAccess(db.AiJobs, write: true)
             .Where(job => job.Id == id &&
                 job.State == AiJobState.Running &&
                 job.LeaseOwner == leaseOwner &&
@@ -182,7 +193,8 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
         DateTimeOffset requestedAt,
         CancellationToken cancellationToken = default)
     {
-        var cancelledPending = await db.AiJobs
+        var permitted = WithProjectAccess(db.AiJobs, write: true);
+        var cancelledPending = await permitted
             .Where(job => job.Id == id && job.OwnerId == ownerId && job.State == AiJobState.Pending)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(job => job.State, AiJobState.Cancelled)
@@ -194,7 +206,7 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
 
         if (cancelledPending == 0)
         {
-            await db.AiJobs
+            await permitted
                 .Where(job => job.Id == id &&
                     job.OwnerId == ownerId &&
                     job.State == AiJobState.Running &&
@@ -206,7 +218,8 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
                     cancellationToken);
         }
 
-        return await GetOwnedAsync(id, ownerId, cancellationToken);
+        return await permitted.AsNoTracking().SingleOrDefaultAsync(
+            job => job.Id == id && job.OwnerId == ownerId, cancellationToken);
     }
 
     public Task<bool> IsCancellationRequestedAsync(
@@ -225,9 +238,11 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
             .Where(job => job.Id == id &&
                 job.State == AiJobState.Running &&
                 job.LeaseOwner == leaseOwner &&
-                job.CancellationRequestedAt != null)
+                (job.CancellationRequestedAt != null ||
+                 !WithProjectAccess(db.AiJobs, write: true).Any(permitted => permitted.Id == job.Id)))
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(job => job.State, AiJobState.Cancelled)
+                .SetProperty(job => job.CancellationRequestedAt, job => job.CancellationRequestedAt ?? cancelledAt)
                 .SetProperty(job => job.CompletedAt, cancelledAt)
                 .SetProperty(job => job.LeaseOwner, (string?)null)
                 .SetProperty(job => job.LeaseExpiresAtUnixTimeMilliseconds, (long?)null)

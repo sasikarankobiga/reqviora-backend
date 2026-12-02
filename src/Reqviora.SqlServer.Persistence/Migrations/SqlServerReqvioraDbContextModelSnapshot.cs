@@ -22,6 +22,46 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.HasSequence("BusinessReferenceAIJ");
+
+            modelBuilder.HasSequence("BusinessReferenceAPR");
+
+            modelBuilder.HasSequence("BusinessReferenceAUD");
+
+            modelBuilder.HasSequence("BusinessReferenceBLP");
+
+            modelBuilder.HasSequence("BusinessReferenceDOC");
+
+            modelBuilder.HasSequence("BusinessReferenceEXJ");
+
+            modelBuilder.HasSequence("BusinessReferenceEXP");
+
+            modelBuilder.HasSequence("BusinessReferenceFTR");
+
+            modelBuilder.HasSequence("BusinessReferenceINV");
+
+            modelBuilder.HasSequence("BusinessReferencePAY");
+
+            modelBuilder.HasSequence("BusinessReferencePRJ");
+
+            modelBuilder.HasSequence("BusinessReferenceREQ");
+
+            modelBuilder.HasSequence("BusinessReferenceRFD");
+
+            modelBuilder.HasSequence("BusinessReferenceSCR");
+
+            modelBuilder.HasSequence("BusinessReferenceTXN");
+
+            modelBuilder.HasSequence("BusinessReferenceUSR");
+
+            modelBuilder.HasSequence("BusinessReferenceVAL");
+
+            modelBuilder.HasSequence("BusinessReferenceVER");
+
+            modelBuilder.HasSequence("BusinessReferenceVTR");
+
+            modelBuilder.HasSequence("BusinessReferenceWSP");
+
             modelBuilder.Entity("Reqviora.Domain.Entities.AccountActionToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -130,6 +170,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'AIJ-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceAIJ]");
+
                     b.Property<string>("Result")
                         .HasColumnType("nvarchar(max)");
 
@@ -148,12 +201,20 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.HasIndex("ProjectId");
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("OwnerId", "ProjectId", "IdempotencyKey")
                         .IsUnique();
 
                     b.HasIndex("State", "AvailableAtUnixTimeMilliseconds", "LeaseExpiresAtUnixTimeMilliseconds");
 
-                    b.ToTable("AiJobs");
+                    b.ToTable("AiJobs", t =>
+                        {
+                            t.HasCheckConstraint("CK_AiJob_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.Approval", b =>
@@ -180,6 +241,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'APR-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceAPR]");
+
                     b.Property<Guid>("ReviewerId")
                         .HasColumnType("uniqueidentifier");
 
@@ -190,9 +264,17 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("ApprovedRevisionId", "ProjectId");
 
-                    b.ToTable("Approvals");
+                    b.ToTable("Approvals", t =>
+                        {
+                            t.HasCheckConstraint("CK_Approval_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.ApprovedRevision", b =>
@@ -213,6 +295,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'VER-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceVER]");
+
                     b.Property<string>("SnapshotJson")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -227,11 +322,17 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.HasIndex("DraftVersionId")
                         .IsUnique();
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("DraftVersionId", "ProjectId");
 
                     b.HasIndex("ValidationRunId", "DraftVersionId");
 
-                    b.ToTable("ApprovedRevisions");
+                    b.ToTable("ApprovedRevisions", t =>
+                        {
+                            t.HasCheckConstraint("CK_ApprovedRevision_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
 
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
@@ -260,6 +361,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'AUD-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceAUD]");
+
                     b.Property<int>("StatusCode")
                         .HasColumnType("int");
 
@@ -270,7 +384,15 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.HasIndex("OccurredAt");
 
-                    b.ToTable("AuditEvents");
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
+                    b.ToTable("AuditEvents", t =>
+                        {
+                            t.HasCheckConstraint("CK_AuditEvent_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.Blueprint", b =>
@@ -303,9 +425,30 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'BLP-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceBLP]");
+
                     b.HasKey("Id");
 
-                    b.ToTable("Blueprints");
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
+                    b.ToTable("Blueprints", t =>
+                        {
+                            t.HasCheckConstraint("CK_Blueprint_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.Component", b =>
@@ -365,6 +508,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'VER-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceVER]");
+
                     b.Property<DateTimeOffset>("SavedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -372,6 +528,9 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
 
                     b.HasIndex("BasedOnRevisionId", "ProjectId");
 
@@ -382,6 +541,8 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.ToTable("DesignDraftVersions", t =>
                         {
+                            t.HasCheckConstraint("CK_DesignDraftVersion_ReferenceNumber", "[ReferenceNumber] > 0");
+
                             t.HasCheckConstraint("CK_DesignDraftVersions_Version", "[Version] > 0");
                         });
 
@@ -546,6 +707,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'EXJ-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceEXJ]");
+
                     b.Property<DateTimeOffset>("StartedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -558,11 +732,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.HasIndex("ExportRecordId");
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("ProjectId", "CreatedAt");
 
                     b.HasIndex("Status", "CreatedAt");
 
-                    b.ToTable("ExportJobDiagnostics");
+                    b.ToTable("ExportJobDiagnostics", t =>
+                        {
+                            t.HasCheckConstraint("CK_ExportJobDiagnostic_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.ExportRecord", b =>
@@ -599,6 +781,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'EXP-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceEXP]");
+
                     b.Property<string>("StoragePath")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
@@ -607,10 +802,18 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.HasIndex("CreatedBy");
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("ApprovedRevisionId", "GeneratorVersion")
                         .IsUnique();
 
-                    b.ToTable("ExportRecords");
+                    b.ToTable("ExportRecords", t =>
+                        {
+                            t.HasCheckConstraint("CK_ExportRecord_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.Feature", b =>
@@ -639,9 +842,30 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'FTR-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceFTR]");
+
                     b.HasKey("Id");
 
-                    b.ToTable("Features");
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
+                    b.ToTable("Features", t =>
+                        {
+                            t.HasCheckConstraint("CK_Feature_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.LoginAudit", b =>
@@ -846,13 +1070,34 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid?>("PaymentOrderId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'AUD-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceAUD]");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ActorId");
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("PaymentOrderId", "OccurredAt");
 
-                    b.ToTable("PaymentAuditRecords");
+                    b.ToTable("PaymentAuditRecords", t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentAuditRecord_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.PaymentOrder", b =>
@@ -893,6 +1138,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'PAY-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferencePAY]");
+
                     b.Property<Guid>("RequestedBy")
                         .HasColumnType("uniqueidentifier");
 
@@ -913,11 +1171,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .IsUnique()
                         .HasFilter("[ProviderPaymentId] IS NOT NULL");
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("RequestedBy");
 
                     b.HasIndex("ProjectId", "CreatedAt");
 
-                    b.ToTable("PaymentOrders");
+                    b.ToTable("PaymentOrders", t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentOrder_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.PaymentRefund", b =>
@@ -950,6 +1216,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'RFD-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceRFD]");
+
                     b.Property<DateTimeOffset>("RequestedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -970,9 +1249,64 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .IsUnique()
                         .HasFilter("[ProviderRefundId] IS NOT NULL");
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("RequestedBy");
 
-                    b.ToTable("PaymentRefunds");
+                    b.ToTable("PaymentRefunds", t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentRefund_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.PaymentRefundRequest", b =>
+                {
+                    b.Property<Guid>("PaymentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("RequestedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("ReviewedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("PaymentId");
+
+                    b.HasIndex("RequestedBy");
+
+                    b.HasIndex("ReviewedBy");
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("PaymentRefundRequests", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RefundRequests_Reason", "[Reason] IN ('duplicate_payment','service_issue','other')");
+
+                            t.HasCheckConstraint("CK_RefundRequests_Status", "[Status] IN ('requested','reviewed','rejected')");
+                        });
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.PaymentTransaction", b =>
@@ -1026,6 +1360,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<DateTimeOffset>("ReceivedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'TXN-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceTXN]");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -1044,7 +1391,15 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.HasIndex("ProviderPaymentId");
 
-                    b.ToTable("PaymentTransactions");
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
+                    b.ToTable("PaymentTransactions", t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentTransaction_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.PlatformSettingRevision", b =>
@@ -1139,6 +1494,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'PRJ-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferencePRJ]");
+
                     b.Property<string>("TargetAudience")
                         .IsRequired()
                         .HasMaxLength(500)
@@ -1156,9 +1524,17 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.HasIndex("OwnerId");
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("WorkspaceId");
 
-                    b.ToTable("Projects");
+                    b.ToTable("Projects", t =>
+                        {
+                            t.HasCheckConstraint("CK_Project_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.ProjectDocument", b =>
@@ -1219,6 +1595,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'DOC-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceDOC]");
+
                     b.Property<string>("Sha256")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
@@ -1233,13 +1622,21 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("ProjectId", "ParsingStatus");
 
                     b.HasIndex("ProjectId", "Sha256")
                         .IsUnique()
                         .HasFilter("[Sha256] IS NOT NULL");
 
-                    b.ToTable("ProjectDocuments");
+                    b.ToTable("ProjectDocuments", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProjectDocument_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.ProjectDocumentSegment", b =>
@@ -1426,6 +1823,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasMaxLength(320)
                         .HasColumnType("nvarchar(320)");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'INV-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceINV]");
+
                     b.Property<DateTimeOffset?>("RejectedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -1467,6 +1877,9 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .IsUnique()
                         .HasFilter("[PendingRecipientKey] IS NOT NULL");
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("RejectedBy");
 
                     b.HasIndex("RevokedBy");
@@ -1482,10 +1895,14 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.ToTable("ProjectInvitations", t =>
                         {
+                            t.HasCheckConstraint("CK_ProjectInvitation_ReferenceNumber", "[ReferenceNumber] > 0");
+
                             t.HasCheckConstraint("CK_ProjectInvitations_Role", "[Role] IN ('Viewer','Editor')");
 
                             t.HasCheckConstraint("CK_ProjectInvitations_Status", "[Status] IN ('Pending','Accepted','Rejected','Revoked','Expired')");
                         });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.ProjectMember", b =>
@@ -1519,6 +1936,85 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_ProjectMembers_Role", "TRIM([Role]) <> ''");
                         });
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.ProjectPaymentOrder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(11, 2)
+                        .HasColumnType("decimal(11,2)");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(3)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<Guid>("PayerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'PAY-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferencePAY]");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GatewayPaymentId")
+                        .IsUnique()
+                        .HasFilter("[GatewayPaymentId] IS NOT NULL");
+
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
+                    b.HasIndex("PayerId", "CreatedAt");
+
+                    b.HasIndex("ProjectId", "Status");
+
+                    b.ToTable("ProjectPaymentOrders", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ProjectPaymentOrder_ReferenceNumber", "[ReferenceNumber] > 0");
+
+                            t.HasCheckConstraint("CK_ProjectPaymentOrders_Amount", "[Amount] > 0 AND [Amount] <= 999999999.99");
+
+                            t.HasCheckConstraint("CK_ProjectPaymentOrders_Currency", "[Currency] IN ('USD', 'LKR')");
+
+                            t.HasCheckConstraint("CK_ProjectPaymentOrders_Status", "[Status] IN (0, 1, 2, 3, 4)");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.ProjectPricing", b =>
@@ -1625,6 +2121,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'REQ-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceREQ]");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(300)
@@ -1632,7 +2141,15 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Requirements");
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
+                    b.ToTable("Requirements", t =>
+                        {
+                            t.HasCheckConstraint("CK_Requirement_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.RequirementSourceEvidence", b =>
@@ -1722,9 +2239,30 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'SCR-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceSCR]");
+
                     b.HasKey("Id");
 
-                    b.ToTable("Screens");
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
+                    b.ToTable("Screens", t =>
+                        {
+                            t.HasCheckConstraint("CK_Screen_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.ScreenAction", b =>
@@ -1954,6 +2492,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'USR-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceUSR]");
+
                     b.Property<Guid?>("RoleId")
                         .HasColumnType("uniqueidentifier");
 
@@ -1967,7 +2518,15 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.HasIndex("NormalizedEmail")
                         .IsUnique();
 
-                    b.ToTable("Users");
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
+                    b.ToTable("Users", t =>
+                        {
+                            t.HasCheckConstraint("CK_User_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.ValidationFinding", b =>
@@ -2007,6 +2566,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<bool>("Passed")
                         .HasColumnType("bit");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'VAL-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceVAL]");
+
                     b.Property<DateTimeOffset>("ValidatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -2014,7 +2586,15 @@ namespace Reqviora.SqlServer.Persistence.Migrations
 
                     b.HasIndex("DraftVersionId");
 
-                    b.ToTable("ValidationRuns");
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
+                    b.ToTable("ValidationRuns", t =>
+                        {
+                            t.HasCheckConstraint("CK_ValidationRun_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.ValidationTelemetry", b =>
@@ -2116,6 +2696,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'VTR-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceVTR]");
+
                     b.Property<DateTimeOffset?>("ReviewedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -2140,11 +2733,19 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.HasIndex("AudioFileId")
                         .IsUnique();
 
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
                     b.HasIndex("ReviewedBy");
 
                     b.HasIndex("ProjectId", "CreatedAt");
 
-                    b.ToTable("VoiceTranscripts");
+                    b.ToTable("VoiceTranscripts", t =>
+                        {
+                            t.HasCheckConstraint("CK_VoiceTranscript_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.VoiceTranscriptSegment", b =>
@@ -2203,11 +2804,32 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<Guid>("OwnerUserId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(23)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(23)")
+                        .HasComputedColumnSql("CONVERT(varchar(23), 'WSP-' + RIGHT('000000' + CONVERT(varchar(19), [ReferenceNumber]), CASE WHEN [ReferenceNumber] < 1000000 THEN 6 ELSE LEN(CONVERT(varchar(19), [ReferenceNumber])) END))", true);
+
+                    b.Property<long>("ReferenceNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("NEXT VALUE FOR [BusinessReferenceWSP]");
+
                     b.HasKey("Id");
 
                     b.HasIndex("OwnerUserId");
 
-                    b.ToTable("Workspaces");
+                    b.HasIndex("ReferenceId")
+                        .IsUnique();
+
+                    b.ToTable("Workspaces", t =>
+                        {
+                            t.HasCheckConstraint("CK_Workspace_ReferenceNumber", "[ReferenceNumber] > 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.WorkspaceMember", b =>
@@ -2518,6 +3140,26 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Reqviora.Domain.Entities.PaymentRefundRequest", b =>
+                {
+                    b.HasOne("Reqviora.Domain.Entities.ProjectPaymentOrder", null)
+                        .WithOne()
+                        .HasForeignKey("Reqviora.Domain.Entities.PaymentRefundRequest", "PaymentId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Reqviora.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("RequestedBy")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Reqviora.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("ReviewedBy")
+                        .OnDelete(DeleteBehavior.NoAction);
+                });
+
             modelBuilder.Entity("Reqviora.Domain.Entities.PaymentTransaction", b =>
                 {
                     b.HasOne("Reqviora.Domain.Entities.PaymentOrder", null)
@@ -2641,6 +3283,21 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.HasOne("Reqviora.Domain.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.ProjectPaymentOrder", b =>
+                {
+                    b.HasOne("Reqviora.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("PayerId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Reqviora.Domain.Entities.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
                 });

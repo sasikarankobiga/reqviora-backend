@@ -7,11 +7,11 @@ public sealed record BillingCheckoutContact(string FirstName, string LastName, s
     string Address, string City, string Country);
 
 public sealed record BillingCheckoutResponse(Guid PaymentId, string OrderId, string ActionUrl,
-    IReadOnlyDictionary<string, string> Fields, DateTimeOffset ExpiresAt);
+    IReadOnlyDictionary<string, string> Fields, DateTimeOffset ExpiresAt, string? ReferenceId = null);
 
 public sealed record PaymentDetails(Guid Id, string OrderId, Guid ProjectId, Guid RequestedBy, long AmountMinor,
     string Currency, string Status, string? ProviderPaymentId, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
-    DateTimeOffset ExpiresAt, bool Entitled);
+    DateTimeOffset ExpiresAt, bool Entitled, string? ReferenceId = null);
 
 public sealed record PaymentHistoryPage(IReadOnlyList<PaymentDetails> Items, int Page, int PageSize, int Total);
 

@@ -6,7 +6,8 @@ namespace Reqviora.Api.Middleware;
 
 public sealed class AuditMiddleware(RequestDelegate next)
 {
-    public async Task InvokeAsync(HttpContext context, ReqvioraDbContext db, TimeProvider clock, IConfiguration configuration)
+    public async Task InvokeAsync(HttpContext context, IServiceScopeFactory scopes, TimeProvider clock,
+        IConfiguration configuration, ILogger<AuditMiddleware> logger)
     {
         await next(context);
         if (!configuration.GetValue("Security:AuditEnabled", true) ||
@@ -14,15 +15,27 @@ public sealed class AuditMiddleware(RequestDelegate next)
             context.Request.Path.StartsWithSegments("/swagger") ||
             context.RequestAborted.IsCancellationRequested) return;
         Guid? userId = Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.User.FindFirstValue("sub"), out var id) ? id : null;
-        db.AuditEvents.Add(new AuditEvent
+        try
         {
-            UserId = userId,
-            Method = context.Request.Method,
-            Path = context.Request.Path,
-            StatusCode = context.Response.StatusCode,
-            IpAddress = context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            OccurredAt = clock.GetUtcNow()
-        });
-        try { await db.SaveChangesAsync(context.RequestAborted); } catch { /* request outcome must not be changed by audit sink failure */ }
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+            db.AuditEvents.Add(new AuditEvent
+            {
+                UserId = userId,
+                Method = context.Request.Method,
+                Path = context.Request.Path,
+                StatusCode = context.Response.StatusCode,
+                IpAddress = context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                OccurredAt = clock.GetUtcNow()
+            });
+            await db.SaveChangesAsync(context.RequestAborted);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning("Request audit could not be written ({FailureType}).", exception.GetType().Name);
+        }
     }
 }

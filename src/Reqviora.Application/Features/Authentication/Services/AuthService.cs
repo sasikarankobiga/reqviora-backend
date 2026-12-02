@@ -80,9 +80,9 @@ public sealed class AuthService(
         };
         user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
 
-        await users.AddAsync(user, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-        return Result<UserProfileDto>.Success(new UserProfileDto(user.Id, user.Email, user.DisplayName, user.EmailVerified));
+        if (!await users.TryCreateAsync(user, cancellationToken))
+            return Result<UserProfileDto>.Failure("Email is already registered.");
+        return Result<UserProfileDto>.Success(new UserProfileDto(user.Id, user.Email, user.DisplayName, user.EmailVerified, user.ReferenceId));
     }
 
     public async Task<Result<AuthResponseDto>> RefreshAsync(
@@ -134,7 +134,7 @@ public sealed class AuthService(
         var user = await users.GetByIdAsync(userId, cancellationToken);
         return user is null
             ? Result<UserProfileDto>.Failure("User was not found.")
-            : Result<UserProfileDto>.Success(new UserProfileDto(user.Id, user.Email, user.DisplayName, user.EmailVerified));
+            : Result<UserProfileDto>.Success(new UserProfileDto(user.Id, user.Email, user.DisplayName, user.EmailVerified, user.ReferenceId));
     }
 
     private async Task<AuthResponseDto> CreateSessionAsync(User user, CancellationToken cancellationToken)

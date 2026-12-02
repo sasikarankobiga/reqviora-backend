@@ -2,8 +2,9 @@ using Reqviora.Domain.Common;
 
 namespace Reqviora.Domain.Entities;
 
-public sealed class ValidationRun : BaseEntity
+public sealed class ValidationRun : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid DraftVersionId { get; init; }
     public bool Passed { get; init; }
     public DateTimeOffset ValidatedAt { get; init; }
@@ -12,8 +13,9 @@ public sealed class ValidationRun : BaseEntity
 
 public sealed record ValidationFinding(Guid ValidationRunId, int Ordinal, string Code, string Path, string Message);
 
-public sealed class ApprovedRevision : BaseEntity
+public sealed class ApprovedRevision : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid ProjectId { get; init; }
     public Guid DraftVersionId { get; init; }
     public Guid ValidationRunId { get; init; }
@@ -22,8 +24,9 @@ public sealed class ApprovedRevision : BaseEntity
     public string SnapshotJson { get; set; } = "{}";
 }
 
-public sealed class ExportRecord : BaseEntity
+public sealed class ExportRecord : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid ApprovedRevisionId { get; init; }
     public string GeneratorVersion { get; init; } = string.Empty;
     public Guid CreatedBy { get; init; }
@@ -34,8 +37,9 @@ public sealed class ExportRecord : BaseEntity
     public string? StoragePath { get; set; }
 }
 
-public sealed class ExportJobDiagnostic : BaseEntity
+public sealed class ExportJobDiagnostic : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid ProjectId { get; init; }
     public Guid ApprovedRevisionId { get; init; }
     public Guid? ExportRecordId { get; set; }

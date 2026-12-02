@@ -59,6 +59,12 @@ public sealed class AiJobWorker(
         var monitor = MonitorCancellationAsync(job.Id, execution, monitorStop.Token);
         try
         {
+            if (!await repository.CanExecuteAsync(job.Id, _leaseOwner, stoppingToken))
+            {
+                await repository.CancelLeasedAsync(job.Id, _leaseOwner, clock.GetUtcNow(), stoppingToken);
+                return true;
+            }
+
             var ai = scope.ServiceProvider.GetRequiredService<IAIService>();
             var result = await ai.CompleteAsync(job.Prompt, execution.Token);
             if (result.Length > options.Value.MaxResultCharacters)
@@ -69,9 +75,7 @@ public sealed class AiJobWorker(
             else if (!await repository.CompleteAsync(
                 job.Id, _leaseOwner, result, clock.GetUtcNow(), stoppingToken))
             {
-                if (await repository.IsCancellationRequestedAsync(job.Id, stoppingToken))
-                    await repository.CancelLeasedAsync(job.Id, _leaseOwner, clock.GetUtcNow(), stoppingToken);
-                else
+                if (!await repository.CancelLeasedAsync(job.Id, _leaseOwner, clock.GetUtcNow(), stoppingToken))
                     logger.LogWarning("AI job {JobId} completion lost its lease.", job.Id);
             }
         }
@@ -81,12 +85,7 @@ public sealed class AiJobWorker(
         }
         catch (Exception exception)
         {
-            var cancellationRequested = await CancellationRequestedAsync(job.Id, stoppingToken);
-            if (cancellationRequested)
-            {
-                await repository.CancelLeasedAsync(job.Id, _leaseOwner, clock.GetUtcNow(), stoppingToken);
-            }
-            else
+            if (!await repository.CancelLeasedAsync(job.Id, _leaseOwner, clock.GetUtcNow(), stoppingToken))
             {
                 var timedOut = exception is OperationCanceledException;
                 var retryDelay = Backoff(job.AttemptCount);
@@ -98,9 +97,9 @@ public sealed class AiJobWorker(
                     clock.GetUtcNow(),
                     retryDelay,
                     stoppingToken);
-                logger.LogWarning(exception,
-                    "AI job {JobId} attempt {Attempt} ended with {Disposition}.",
-                    job.Id, job.AttemptCount, disposition);
+                logger.LogWarning(
+                    "AI job {JobId} attempt {Attempt} ended with {Disposition} ({FailureType}).",
+                    job.Id, job.AttemptCount, disposition, exception.GetType().Name);
             }
         }
         finally

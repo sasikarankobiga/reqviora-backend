@@ -93,5 +93,6 @@ public sealed class ProjectService(
         project.PrimaryPlatform,
         project.TechnologyPreferences,
         project.Constraints,
-        project.Integrations);
+        project.Integrations,
+        project.ReferenceId);
 }

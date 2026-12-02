@@ -20,6 +20,15 @@ internal sealed class PersistenceDatabase : IAsyncDisposable
 
     public ReqvioraDbContext Open() => open();
 
+    public static IEnumerable<object[]> Providers()
+    {
+        yield return ["sqlite"];
+        if (Environment.GetEnvironmentVariable("REQVIORA_TEST_POSTGRES") is not null)
+            yield return ["postgres"];
+        if (Environment.GetEnvironmentVariable("REQVIORA_TEST_SQLSERVER") is not null)
+            yield return ["sqlserver"];
+    }
+
     public static async Task<PersistenceDatabase> CreateAsync(string provider, string? migration = null)
     {
         var database = await ConfigureAsync(provider);

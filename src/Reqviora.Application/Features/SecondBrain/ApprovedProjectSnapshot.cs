@@ -15,4 +15,6 @@ public sealed record ApprovedProjectSnapshot(
     Guid ValidationRunId,
     DateTimeOffset ValidatedAt,
     string DraftJson,
-    BlueprintDocument Blueprint);
+    BlueprintDocument Blueprint,
+    string? ProjectReferenceId = null,
+    string? RevisionReferenceId = null);

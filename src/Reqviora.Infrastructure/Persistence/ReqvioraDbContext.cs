@@ -15,6 +15,8 @@ public class ReqvioraDbContext : DbContext
     public DbSet<Feature> Features => Set<Feature>();
     public DbSet<NavigationRoute> NavigationRoutes => Set<NavigationRoute>();
     public DbSet<Project> Projects => Set<Project>();
+    public DbSet<ProjectPaymentOrder> ProjectPaymentOrders => Set<ProjectPaymentOrder>();
+    public DbSet<PaymentRefundRequest> PaymentRefundRequests => Set<PaymentRefundRequest>();
     public DbSet<ProjectDocument> ProjectDocuments => Set<ProjectDocument>();
     public DbSet<ProjectDocumentSegment> ProjectDocumentSegments => Set<ProjectDocumentSegment>();
     public DbSet<Requirement> Requirements => Set<Requirement>();
@@ -63,7 +65,9 @@ public class ReqvioraDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        BusinessReferenceConfiguration.Configure(modelBuilder, Database.IsNpgsql(), Database.IsSqlServer());
         DraftPersistenceConfiguration.Configure(modelBuilder, Database.IsSqlServer());
+        BillingPersistenceConfiguration.Configure(modelBuilder, Database.IsSqlServer());
         modelBuilder.Entity<PlatformSettingRevision>(entity =>
         {
             entity.HasKey(x => new { x.Key, x.Revision });

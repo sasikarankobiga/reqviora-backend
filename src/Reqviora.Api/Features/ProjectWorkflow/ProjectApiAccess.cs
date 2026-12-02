@@ -85,7 +85,8 @@ internal static class ProjectApiAccess
         version.Version,
         version.SavedAt,
         version.BasedOnRevisionId,
-        ReadBlueprint(version.BlueprintJson));
+        ReadBlueprint(version.BlueprintJson),
+        version.ReferenceId);
 
     internal static ApprovedBlueprintResponse ToResponse(ApprovedRevision revision)
     {
@@ -97,7 +98,8 @@ internal static class ProjectApiAccess
             revision.ApprovedBy,
             revision.ApprovedAt,
             revision.ValidationRunId,
-            snapshot.Blueprint);
+            snapshot.Blueprint,
+            revision.ReferenceId);
     }
 
     internal static ApprovalResponse ToApprovalResponse(ApprovedRevision revision, int draftVersion) => new(
@@ -106,7 +108,8 @@ internal static class ProjectApiAccess
         revision.ApprovedBy,
         revision.ApprovedAt,
         revision.ValidationRunId,
-        draftVersion);
+        draftVersion,
+        revision.ReferenceId);
 
     internal static ExportMetadataResponse ToResponse(ExportRecord export) => new(
         export.Id,
@@ -115,5 +118,6 @@ internal static class ProjectApiAccess
         export.CreatedBy,
         export.CreatedAt,
         export.ArchiveSha256,
-        export.Archive.LongLength);
+        export.Archive.LongLength,
+        export.ReferenceId);
 }

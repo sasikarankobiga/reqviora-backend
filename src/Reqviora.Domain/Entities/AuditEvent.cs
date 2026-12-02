@@ -2,8 +2,9 @@ using Reqviora.Domain.Common;
 
 namespace Reqviora.Domain.Entities;
 
-public sealed class AuditEvent : BaseEntity
+public sealed class AuditEvent : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid? UserId { get; set; }
     public string Method { get; set; } = "";
     public string Path { get; set; } = "";

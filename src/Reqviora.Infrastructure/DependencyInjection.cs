@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using Reqviora.Application.Common.Interfaces;
 using Reqviora.Application.Features.Authentication.Interfaces;
@@ -38,8 +39,18 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IHostEnvironment environment)
     {
+        const string workerOptOutKey = "Development:DisableBackgroundWorkers";
+        var disableBackgroundWorkers = false;
+        if (environment.IsDevelopment() &&
+            configuration[workerOptOutKey] is { } workerOptOut &&
+            !bool.TryParse(workerOptOut, out disableBackgroundWorkers))
+        {
+            throw new InvalidOperationException($"'{workerOptOutKey}' must be true or false.");
+        }
+
         var connectionString = configuration.GetConnectionString("ReqvioraDatabase");
         if (string.IsNullOrWhiteSpace(connectionString))
         {
@@ -124,6 +135,8 @@ public static class DependencyInjection
                                 user.SessionVersion,
                                 user.Email,
                                 user.IsDisabled,
+                                user.MfaEnabled,
+                                user.MfaSecretProtected,
                                 RoleName = user.RoleId == null ? null : db.Roles
                                     .Where(role => role.Id == user.RoleId)
                                     .Select(role => role.Name)
@@ -166,6 +179,9 @@ public static class DependencyInjection
                             if (adminEmails.Contains(state.Email, StringComparer.OrdinalIgnoreCase) &&
                                 !identity.HasClaim(ClaimTypes.Role, "Administrator"))
                                 identity.AddClaim(new Claim(ClaimTypes.Role, "Administrator"));
+                            if (state.MfaEnabled && !string.IsNullOrWhiteSpace(state.MfaSecretProtected) &&
+                                !identity.HasClaim(TokenClaimTypes.AdministratorMfa, "true"))
+                                identity.AddClaim(new Claim(TokenClaimTypes.AdministratorMfa, "true"));
                         }
                     },
                     OnChallenge = async context =>
@@ -205,7 +221,9 @@ public static class DependencyInjection
                 .RequireAuthenticatedUser()
                 .Build();
             options.AddPolicy("Administrator", policy =>
-                policy.RequireAuthenticatedUser().RequireRole("Admin", "Administrator"));
+                policy.RequireAuthenticatedUser()
+                    .RequireRole("Admin", "Administrator")
+                    .RequireClaim(TokenClaimTypes.AdministratorMfa, "true"));
         });
         services.AddReqvioraDataProtection(configuration);
         services.AddScoped<LoginSecurityService>();
@@ -255,11 +273,20 @@ public static class DependencyInjection
             client.Timeout = TimeSpan.FromSeconds(30);
         });
         services.AddScoped<IAiJobRepository, AiJobRepository>();
+        services.AddScoped<Reqviora.Application.Features.Billing.IProjectCheckoutOrders, Reqviora.Infrastructure.Services.ProjectCheckoutOrders>();
+        services.AddScoped<Reqviora.Application.Features.Billing.IPaymentNotificationService, Reqviora.Infrastructure.Services.PaymentNotificationService>();
+        services.AddScoped<Reqviora.Application.Features.Billing.IProjectBillingAccess, Reqviora.Infrastructure.Services.ProjectBillingAccessService>();
+        services.AddScoped<Reqviora.Application.Features.Billing.IProjectPaymentHistory, Reqviora.Infrastructure.Services.ProjectPaymentHistoryService>();
+        services.AddScoped<Reqviora.Application.Features.Billing.IAdminBillingService, Reqviora.Infrastructure.Services.AdminBillingService>();
+        services.AddScoped<Reqviora.Application.Features.Billing.IPaymentRefundService, Reqviora.Infrastructure.Services.PaymentRefundService>();
         services.AddSingleton<AiWorkerSignal>();
         services.AddScoped<IAiQueueMonitoring, AiQueueMonitoring>();
         services.AddScoped<IAIJobQueue, PersistentAiJobService>();
-        services.AddHostedService<AiJobWorker>();
-        services.AddHostedService<RetentionWorker>();
+        if (!disableBackgroundWorkers)
+        {
+            services.AddHostedService<AiJobWorker>();
+            services.AddHostedService<RetentionWorker>();
+        }
 
         return services
             .AddScoped<IUserRepository, UserRepository>()

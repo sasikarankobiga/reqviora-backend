@@ -28,7 +28,7 @@ public sealed class UsersController(IAuthService authService, ReqvioraDbContext 
             : NotFound();
     }
 
-    public sealed record UpdateProfileRequest(
+    public sealed record V10SelfProfileUpdateRequest(
         [property: Required, StringLength(200, MinimumLength = 2)] string DisplayName);
 
     [HttpPatch("me/profile")]
@@ -37,7 +37,7 @@ public sealed class UsersController(IAuthService authService, ReqvioraDbContext 
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<UserProfileDto>> UpdateProfile(
-        [FromBody] UpdateProfileRequest request, CancellationToken cancellationToken)
+        [FromBody] V10SelfProfileUpdateRequest request, CancellationToken cancellationToken)
     {
         var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
         if (!Guid.TryParse(value, out var userId)) return Unauthorized();
@@ -48,6 +48,6 @@ public sealed class UsersController(IAuthService authService, ReqvioraDbContext 
         if (user is null) return NotFound();
         user.DisplayName = name;
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(new UserProfileDto(user.Id, user.Email, user.DisplayName, user.EmailVerified));
+        return Ok(new UserProfileDto(user.Id, user.Email, user.DisplayName, user.EmailVerified, user.ReferenceId));
     }
 }

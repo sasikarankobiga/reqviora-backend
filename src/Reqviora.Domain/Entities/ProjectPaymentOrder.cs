@@ -11,8 +11,9 @@ public enum ProjectPaymentStatus
     ChargedBack = 4
 }
 
-public sealed class ProjectPaymentOrder : BaseEntity
+public sealed class ProjectPaymentOrder : BaseEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     private ProjectPaymentOrder()
     {
     }

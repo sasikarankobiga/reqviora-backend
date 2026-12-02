@@ -71,7 +71,8 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
                 "USD", Settings.MerchantSecret)
         };
         return new(order.Id, order.OrderNumber, Settings.Sandbox
-            ? "https://sandbox.payhere.lk/pay/checkout" : "https://www.payhere.lk/pay/checkout", fields, order.ExpiresAt);
+            ? "https://sandbox.payhere.lk/pay/checkout" : "https://www.payhere.lk/pay/checkout", fields, order.ExpiresAt,
+            order.ReferenceId);
     }
 
     public async Task<PaymentDetails> GetProjectStatusAsync(Guid projectId, Guid userId, CancellationToken ct)
@@ -152,7 +153,7 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
             }
         }
         else if (next == PaymentStatuses.Disputed)
-            await RevokeEntitlementAsync(order.ProjectId, now, ct);
+            await RevokeEntitlementAsync(order, now, ct);
         Audit(order.Id, null, "NotificationProcessed", next, notification.StatusCode, now);
         try { await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); }
         catch (DbUpdateException)
@@ -209,23 +210,41 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
         {
             refund = new PaymentRefund { PaymentOrderId = order.Id, AmountMinor = order.AmountMinor,
                 Currency = order.Currency, Reason = reason, RequestedBy = administratorId, RequestedAt = now };
+            refund.Status = "Processing";
             db.PaymentRefunds.Add(refund);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                db.Entry(refund).State = EntityState.Detached;
+                var concurrent = await db.PaymentRefunds.AsNoTracking()
+                    .SingleOrDefaultAsync(x => x.PaymentOrderId == order.Id, ct);
+                if (concurrent is not null)
+                    throw new InvalidOperationException("A refund is already being processed.");
+                throw;
+            }
         }
         else
         {
-            refund.Reason = reason; refund.RequestedBy = administratorId; refund.RequestedAt = now;
-            refund.CompletedAt = null; refund.ProviderRefundId = null;
+            var claimed = await db.PaymentRefunds
+                .Where(x => x.Id == refund.Id && x.Status == "Failed")
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(x => x.Status, "Processing")
+                    .SetProperty(x => x.Reason, reason)
+                    .SetProperty(x => x.RequestedBy, administratorId)
+                    .SetProperty(x => x.RequestedAt, now)
+                    .SetProperty(x => x.CompletedAt, (DateTimeOffset?)null)
+                    .SetProperty(x => x.ProviderRefundId, (string?)null), ct);
+            if (claimed != 1)
+                throw new InvalidOperationException("A refund is already being processed.");
+            await db.Entry(refund).ReloadAsync(ct);
         }
-        refund.Status = "Processing";
-        await db.SaveChangesAsync(ct);
+        string providerRefundId;
         try
         {
-            refund.ProviderRefundId = await refunds.RefundAsync(order.ProviderPaymentId, reason, order.AmountMinor, ct);
-            refund.Status = "Succeeded"; refund.CompletedAt = clock.GetUtcNow();
-            order.Status = PaymentStatuses.Refunded; order.UpdatedAt = refund.CompletedAt.Value;
-            await RevokeEntitlementAsync(order.ProjectId, refund.CompletedAt.Value, ct);
-            Audit(order.Id, administratorId, "RefundCompleted", "Succeeded", null, refund.CompletedAt.Value);
-            await db.SaveChangesAsync(ct);
+            providerRefundId = await refunds.RefundAsync(order.ProviderPaymentId, reason, order.AmountMinor, ct);
         }
         catch
         {
@@ -233,6 +252,19 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
             Audit(order.Id, administratorId, "RefundCompleted", "Failed", null, refund.CompletedAt.Value);
             await db.SaveChangesAsync(ct); throw;
         }
+
+        var completedAt = clock.GetUtcNow();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        refund.ProviderRefundId = providerRefundId;
+        refund.Status = "Succeeded";
+        refund.CompletedAt = completedAt;
+        order.Status = PaymentStatuses.Refunded;
+        order.UpdatedAt = completedAt;
+        order.ConcurrencyToken = Guid.NewGuid();
+        await RevokeEntitlementAsync(order, completedAt, ct);
+        Audit(order.Id, administratorId, "RefundCompleted", "Succeeded", null, completedAt);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return await MapAsync(order, ct);
     }
 
@@ -301,12 +333,22 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
     private async Task<PaymentDetails> MapAsync(PaymentOrder x, CancellationToken ct) => new(x.Id, x.OrderNumber,
         x.ProjectId, x.RequestedBy, x.AmountMinor, x.Currency, x.Status, x.ProviderPaymentId, x.CreatedAt,
         x.UpdatedAt, x.ExpiresAt, await db.ProjectEntitlements.AsNoTracking()
-            .AnyAsync(e => e.ProjectId == x.ProjectId && e.Status == "Active", ct));
+            .AnyAsync(e => e.ProjectId == x.ProjectId && e.Status == "Active", ct), x.ReferenceId);
 
-    private async Task RevokeEntitlementAsync(Guid projectId, DateTimeOffset now, CancellationToken ct)
+    private async Task RevokeEntitlementAsync(PaymentOrder order, DateTimeOffset now, CancellationToken ct)
     {
-        var entitlement = await db.ProjectEntitlements.SingleOrDefaultAsync(x => x.ProjectId == projectId, ct);
-        if (entitlement is not null) { entitlement.Status = "Revoked"; entitlement.RevokedAt = now; }
+        var updated = await db.ProjectEntitlements
+            .Where(x => x.ProjectId == order.ProjectId && x.PaymentOrderId == order.Id && x.Status == "Active")
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.Status, "Revoked")
+                .SetProperty(x => x.RevokedAt, now), ct);
+        if (updated == 0) return;
+
+        // Subsequent operations in this scope should read the updated entitlement from the database.
+        foreach (var entry in db.ChangeTracker.Entries<ProjectEntitlement>()
+            .Where(entry => entry.Entity.ProjectId == order.ProjectId && entry.Entity.PaymentOrderId == order.Id)
+            .ToArray())
+            entry.State = EntityState.Detached;
     }
 
     private void Audit(Guid? orderId, Guid? actor, string action, string outcome, string? details, DateTimeOffset now) =>
@@ -324,7 +366,7 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
         minor = 0;
         return decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount) &&
             amount > 0 && decimal.Round(amount, 2) == amount &&
-            decimal.Truncate(amount * 100) <= long.MaxValue && (minor = (long)(amount * 100)) > 0;
+            amount <= long.MaxValue / 100m && (minor = (long)(amount * 100)) > 0;
     }
     private static string Status(string code) => code switch { "2" => PaymentStatuses.Succeeded,
         "0" => PaymentStatuses.Processing, "-1" => PaymentStatuses.Cancelled, "-2" => PaymentStatuses.Failed,
