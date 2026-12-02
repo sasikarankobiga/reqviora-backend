@@ -147,6 +147,8 @@ public class ReqvioraDbContext : DbContext
             entity.Property(user => user.IsDisabled).HasDefaultValue(false);
             entity.Property(user => user.DisabledReason).HasMaxLength(500);
             entity.Property(user => user.RecoveryCodeHashes).IsConcurrencyToken();
+            entity.Property(user => user.ProfileImageStoragePath).HasMaxLength(1000).IsConcurrencyToken();
+            entity.Property(user => user.ProfileImageMediaType).HasMaxLength(100);
         });
 
         modelBuilder.Entity<RefreshToken>(entity =>
