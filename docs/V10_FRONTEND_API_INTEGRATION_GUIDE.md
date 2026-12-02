@@ -21,9 +21,9 @@ Representative login request:
 ```json
 {
   "email": "designer@example.com",
-  "password": "correct horse battery staple",
+  "password": "<user-password>",
   "deviceId": "stable-client-device-id",
-  "otpCode": "123456"
+  "otpCode": "<current-otp>"
 }
 ```
 
@@ -68,7 +68,7 @@ The V10 visual editor stores restorable, editor-specific state under `draft.stud
       "preview": { "device": "desktop" }
     }
   },
-  "expectedConcurrencyToken": "f1d17d27-4d80-43e7-93e8-8b5ee7bbc128"
+  "expectedConcurrencyToken": "<latest-concurrency-token>"
 }
 ```
 
@@ -100,7 +100,7 @@ Each body is:
 ```json
 {
   "data": {},
-  "expectedConcurrencyToken": "f1d17d27-4d80-43e7-93e8-8b5ee7bbc128"
+  "expectedConcurrencyToken": "<latest-concurrency-token>"
 }
 ```
 
