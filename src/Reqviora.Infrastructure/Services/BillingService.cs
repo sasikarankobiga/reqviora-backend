@@ -129,33 +129,41 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
             throw new InvalidOperationException("The payment status transition is not allowed.");
         var now = clock.GetUtcNow();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        order.ProviderPaymentId ??= Clean(notification.PaymentId, 100, nameof(notification.PaymentId));
-        order.Status = next;
-        order.UpdatedAt = now;
-        order.ConcurrencyToken = Guid.NewGuid();
-        db.PaymentTransactions.Add(new PaymentTransaction
+        try
         {
-            PaymentOrderId = order.Id, ProviderPaymentId = order.ProviderPaymentId, EventKey = eventKey,
-            Status = next, ProviderStatusCode = notification.StatusCode, AmountMinor = amountMinor,
-            Currency = notification.Currency, PaymentMethod = Optional(notification.Method, 30),
-            StatusMessage = Optional(notification.StatusMessage, 500), PayloadSha256 = eventKey, ReceivedAt = now
-        });
-        if (next == PaymentStatuses.Succeeded)
-        {
-            var entitlement = await db.ProjectEntitlements.SingleOrDefaultAsync(x => x.ProjectId == order.ProjectId, ct);
-            if (entitlement is null)
-                db.ProjectEntitlements.Add(new ProjectEntitlement
-                    { ProjectId = order.ProjectId, PaymentOrderId = order.Id, GrantedAt = now, Status = "Active" });
-            else if (entitlement.Status != "Active")
+            order.ProviderPaymentId ??= Clean(notification.PaymentId, 100, nameof(notification.PaymentId));
+            order.Status = next;
+            order.UpdatedAt = now;
+            order.ConcurrencyToken = Guid.NewGuid();
+            // Claim the order row using its concurrency token before inserting dependent rows.
+            // Otherwise competing callbacks can acquire foreign-key locks before updating
+            // the same order, causing a PostgreSQL lock-upgrade deadlock.
+            await db.SaveChangesAsync(ct);
+            db.PaymentTransactions.Add(new PaymentTransaction
             {
-                entitlement.Status = "Active"; entitlement.PaymentOrderId = order.Id;
-                entitlement.GrantedAt = now; entitlement.RevokedAt = null;
+                PaymentOrderId = order.Id, ProviderPaymentId = order.ProviderPaymentId, EventKey = eventKey,
+                Status = next, ProviderStatusCode = notification.StatusCode, AmountMinor = amountMinor,
+                Currency = notification.Currency, PaymentMethod = Optional(notification.Method, 30),
+                StatusMessage = Optional(notification.StatusMessage, 500), PayloadSha256 = eventKey, ReceivedAt = now
+            });
+            if (next == PaymentStatuses.Succeeded)
+            {
+                var entitlement = await db.ProjectEntitlements.SingleOrDefaultAsync(x => x.ProjectId == order.ProjectId, ct);
+                if (entitlement is null)
+                    db.ProjectEntitlements.Add(new ProjectEntitlement
+                        { ProjectId = order.ProjectId, PaymentOrderId = order.Id, GrantedAt = now, Status = "Active" });
+                else if (entitlement.Status != "Active")
+                {
+                    entitlement.Status = "Active"; entitlement.PaymentOrderId = order.Id;
+                    entitlement.GrantedAt = now; entitlement.RevokedAt = null;
+                }
             }
+            else if (next == PaymentStatuses.Disputed)
+                await RevokeEntitlementAsync(order, now, ct);
+            Audit(order.Id, null, "NotificationProcessed", next, notification.StatusCode, now);
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
-        else if (next == PaymentStatuses.Disputed)
-            await RevokeEntitlementAsync(order, now, ct);
-        Audit(order.Id, null, "NotificationProcessed", next, notification.StatusCode, now);
-        try { await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); }
         catch (DbUpdateException)
         {
             await transaction.RollbackAsync(ct);
