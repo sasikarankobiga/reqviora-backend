@@ -1,0 +1,5 @@
+# V10 Flutter integration
+
+Backend compatibility changes for the uploaded V10 Flutter source. Development CORS allows explicit localhost/127.0.0.1 origins on ports 3000, 5173, 5310 and 5311. `PATCH /api/users/me/profile` accepts `{ "displayName": "New name" }` with bearer authentication and updates only the caller. Email and roles are not editable through this endpoint. Existing GET profile contract is unchanged.
+
+The Flutter local demo is not server authentication. Enable API mode and wire the profile UI to the PATCH endpoint. Existing generic draft routes should persist the `studioV7` key, including project theme, canvas and component data, using the latest concurrency token; reconcile HTTP 409 rather than overwriting. Map this draft into the typed eight-step builder and Blueprint before approval/export. Do not bypass validation or permissions. Avatar upload, full client mapping, AI provider enablement and browser/database end-to-end verification remain outstanding. This change was statically reviewed; a .NET build and test run are required before release.
