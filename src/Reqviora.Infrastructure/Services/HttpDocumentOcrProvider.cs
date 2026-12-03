@@ -7,7 +7,7 @@ using Reqviora.Application.Features.Documents;
 
 namespace Reqviora.Infrastructure.Services;
 
-public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions> options)
+public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions> options, AiUsageRecorder? accounting = null)
     : IDocumentOcrProvider
 {
     private const int SegmentSize = 2000;
@@ -46,16 +46,21 @@ public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions
                 form.Add(new StringContent(_options.Model), "model");
                 using var request = new HttpRequestMessage(HttpMethod.Post, "") { Content = form };
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey);
+                await using var tracked = accounting is null ? null : await accounting.StartAsync("document_ocr", cancellationToken);
                 using var response = await http.SendAsync(
                     request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                if (tracked is not null) tracked.HttpStatus = (int)response.StatusCode;
                 if (IsTransient(response.StatusCode) && attempt < maxAttempts)
                 {
+                    if (tracked is not null) await tracked.DisposeAsync();
                     await DelayAsync(attempt, cancellationToken);
                     continue;
                 }
                 if (!response.IsSuccessStatusCode)
                     throw new DocumentOcrException($"OCR provider returned HTTP {(int)response.StatusCode}.");
-                return await ReadResultAsync(document, response, cancellationToken);
+                var result = await ReadResultAsync(document, response, cancellationToken);
+                if (tracked is not null) tracked.BodyRead = true;
+                return result;
             }
             catch (HttpRequestException) when (attempt < maxAttempts)
             {

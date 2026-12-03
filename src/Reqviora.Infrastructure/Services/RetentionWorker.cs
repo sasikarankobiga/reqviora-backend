@@ -13,20 +13,29 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, IConfiguration 
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromHours(24));
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(
+            Math.Clamp(configuration.GetValue("Retention:SweepMinutes", 60), 5, 1440)), clock);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
-                var auditDays = Math.Max(30, configuration.GetValue("Security:AuditRetentionDays", 2555));
-                var loginCutoff = clock.GetUtcNow().AddDays(-Math.Min(auditDays, 365));
-                var auditCutoff = clock.GetUtcNow().AddDays(-auditDays);
-                var expiredTokenCutoff = clock.GetUtcNow().AddDays(-1);
-                await db.LoginAudits.Where(x => x.OccurredAt < loginCutoff).ExecuteDeleteAsync(stoppingToken);
-                await db.AuditEvents.Where(x => x.OccurredAt < auditCutoff).ExecuteDeleteAsync(stoppingToken);
-                await RemoveExpiredAuthenticationTokensAsync(db, expiredTokenCutoff, stoppingToken);
+                var now = clock.GetUtcNow();
+                await PrivacyRetention.ExpirePackagesAsync(db, now.ToUnixTimeSeconds(), stoppingToken);
+                if (configuration.GetValue("RateLimiting:Mode", "Local") == "Database")
+                    await new DatabaseRateLimiter(db).TrimExpiredAsync(stoppingToken);
+                var authDays = Math.Clamp(configuration.GetValue("Retention:ExpiredCredentialGraceDays", 1), 1, 30);
+                await RemoveExpiredAuthenticationTokensAsync(db, now.AddDays(-authDays), stoppingToken);
+                if (configuration.GetValue<bool>("Retention:EnableSecurityAuditCleanup") &&
+                    configuration.GetValue<int>("Retention:ApprovedSecurityAuditDays") is >= 30 and <= 36500)
+                {
+                    var cutoff = now.AddDays(-configuration.GetValue<int>("Retention:ApprovedSecurityAuditDays"));
+                    await db.LoginAudits.Where(x => x.OccurredAt < cutoff).ExecuteDeleteAsync(stoppingToken);
+                    await db.AuditEvents.Where(x => x.OccurredAt < cutoff && !x.Path.StartsWith("/internal/privacy/") &&
+                        !x.Path.StartsWith("/api/privacy") && !x.Path.StartsWith("/api/admin/privacy"))
+                        .ExecuteDeleteAsync(stoppingToken);
+                }
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

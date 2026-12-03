@@ -5,7 +5,7 @@ using Reqviora.Application.Common.Interfaces;
 
 namespace Reqviora.Infrastructure.Services;
 
-public sealed class GeminiAiService(HttpClient http, IOptions<AiOptions> options) : IAIService
+public sealed class GeminiAiService(HttpClient http, IOptions<AiOptions> options, AiUsageRecorder? accounting = null) : IAIService
 {
     public static bool IsConfigured(AiOptions options) =>
         !string.IsNullOrWhiteSpace(options.GeminiApiKey) &&
@@ -46,7 +46,8 @@ public sealed class GeminiAiService(HttpClient http, IOptions<AiOptions> options
                 });
                 return request;
             }, "Gemini", settings.MaxAttempts, settings.BaseRetryMilliseconds, settings.MaxResponseCharacters,
-                deadline.Token, respectRetryAfter: true);
+                deadline.Token, respectRetryAfter: true, accounting: accounting, accountingProvider: ProviderName,
+                readUsage: ReadUsage);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -69,8 +70,7 @@ public sealed class GeminiAiService(HttpClient http, IOptions<AiOptions> options
                 .Where(part => part.TryGetProperty("text", out _))
                 .Select(part => part.GetProperty("text").GetString())).Trim();
             if (string.IsNullOrWhiteSpace(text)) throw new JsonException();
-            return new(text, ExternalProviderProtocol.ReadTokenUsage(document.RootElement,
-                "usageMetadata", "promptTokenCount", "candidatesTokenCount", "totalTokenCount"));
+            return new(text, ReadUsage(document.RootElement));
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or
                                            KeyNotFoundException or IndexOutOfRangeException)
@@ -79,4 +79,7 @@ public sealed class GeminiAiService(HttpClient http, IOptions<AiOptions> options
                 "Gemini returned no usable completion.", exception);
         }
     }
+
+    private static AiTokenUsage? ReadUsage(JsonElement root) => ExternalProviderProtocol.ReadTokenUsage(root,
+        "usageMetadata", "promptTokenCount", "candidatesTokenCount", "totalTokenCount");
 }

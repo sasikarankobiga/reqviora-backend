@@ -234,6 +234,68 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Reqviora.Domain.Entities.AiUsageAttempt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<long?>("FinishedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("HttpStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("InputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("JobId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<int?>("OutputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("StartedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("TotalTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RequestId");
+
+                    b.HasIndex("StartedUnix");
+
+                    b.HasIndex("ProjectId", "StartedUnix");
+
+                    b.ToTable("AiUsageAttempts");
+                });
+
             modelBuilder.Entity("Reqviora.Domain.Entities.Approval", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1420,6 +1482,53 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                     b.ToTable("PlatformSettingRevisions");
                 });
 
+            modelBuilder.Entity("Reqviora.Domain.Entities.PrivacyRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ApprovedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("ChangedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("CreatedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ExpiresUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("Package")
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Slot")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("State")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("State", "ExpiresUnix");
+
+                    b.HasIndex("UserId", "Kind", "Slot")
+                        .IsUnique();
+
+                    b.ToTable("PrivacyRequests");
+                });
+
             modelBuilder.Entity("Reqviora.Domain.Entities.Project", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2024,6 +2133,25 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                         .HasFilter("\"IsActive\" = TRUE");
 
                     b.ToTable("ProjectPricing");
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.RateLimitBucket", b =>
+                {
+                    b.Property<string>("Bucket")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long>("Window")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Bucket", "Window");
+
+                    b.HasIndex("Window");
+
+                    b.ToTable("RateLimitBuckets");
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.RefreshToken", b =>
@@ -3136,6 +3264,15 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ChangedBy")
                         .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.PrivacyRequest", b =>
+                {
+                    b.HasOne("Reqviora.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

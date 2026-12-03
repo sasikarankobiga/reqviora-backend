@@ -12,7 +12,7 @@ public sealed class StitchOptions
     public bool Configured => Enabled && !string.IsNullOrWhiteSpace(ApiKey);
 }
 
-public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> options)
+public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> options, AiUsageRecorder? accounting = null)
 {
     internal const string Endpoint = "https://stitch.googleapis.com/mcp";
     private const string InitialVersion = "2025-03-26";
@@ -41,12 +41,12 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
 
     public async Task<Session> ConnectAsync(CancellationToken ct)
     {
-        var session = new Session(http, options.Value.ApiKey);
+        var session = new Session(http, options.Value.ApiKey, accounting);
         await session.InitializeAsync(ct);
         return session;
     }
 
-    public sealed class Session(HttpClient http, string apiKey)
+    public sealed class Session(HttpClient http, string apiKey, AiUsageRecorder? accounting = null)
     {
         private string? _sessionId;
         private string _version = InitialVersion;
@@ -70,7 +70,8 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
 
         public async Task<JsonElement> CallAsync(string tool, object arguments, CancellationToken ct)
         {
-            var result = await RequestAsync("tools/call", new { name = tool, arguments }, ct);
+            var result = await RequestAsync("tools/call", new { name = tool, arguments }, ct,
+                trackUsage: tool is "generate_screen_from_text" or "generate_variants");
             if (result.TryGetProperty("isError", out var error) && error.ValueKind == JsonValueKind.True)
                 throw new ExternalProviderException("STITCH_TOOL_FAILED", "Stitch rejected the design operation.");
             if (result.TryGetProperty("structuredContent", out var structured) && structured.ValueKind == JsonValueKind.Object)
@@ -102,11 +103,13 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
             throw InvalidResponse();
         }
 
-        private async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct)
+        private async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct, bool trackUsage = false)
         {
             var id = ++_nextId;
             using var request = Message(new { jsonrpc = "2.0", id, method, @params = parameters });
+            await using var tracked = trackUsage && accounting is not null ? await accounting.StartAsync("stitch", ct) : null;
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (tracked is not null) tracked.HttpStatus = (int)response.StatusCode;
             RequireSuccess(response);
             if (method == "initialize" && response.Headers.TryGetValues("Mcp-Session-Id", out var headers))
                 _sessionId = headers.Single();
@@ -115,7 +118,9 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
             {
                 using var document = Parse(await ExternalProviderProtocol.ReadBoundedAsync(
                     response.Content, "Stitch", MaxResponseCharacters, ct));
-                return Result(document.RootElement, id);
+                var result = Result(document.RootElement, id);
+                if (tracked is not null) tracked.BodyRead = true;
+                return result;
             }
             if (response.Content.Headers.ContentType?.MediaType != "text/event-stream")
                 throw InvalidResponse();
@@ -148,10 +153,15 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
                     var root = document.RootElement;
                     if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("id", out var key) &&
                         key.ValueKind == JsonValueKind.Number && key.TryGetInt32(out var responseId) && responseId == id)
-                        return Result(root, id);
+                    {
+                        var result = Result(root, id);
+                        if (tracked is not null) tracked.BodyRead = true;
+                        return result;
+                    }
                 }
             }
             throw InvalidResponse();
+
         }
 
         private HttpRequestMessage Message(object body)

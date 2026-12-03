@@ -79,6 +79,8 @@ public sealed class AiJobWorker(
             var ai = scope.ServiceProvider.GetRequiredService<IAIService>();
             provider = ai.ProviderName;
             var structured = job.Prompt.StartsWith(BuilderAssistContract.JobPrefix, StringComparison.Ordinal);
+            using var usageScope = new AiUsageContext(job.OwnerId, job.ProjectId, job.Id,
+                structured ? "builder_assist" : "completion", job.Id).Enter();
             var prompt = structured ? BuilderAssistContract.CreatePrompt(
                 job.Prompt[BuilderAssistContract.JobPrefix.Length..]) : job.Prompt;
             var completion = await ai.CompleteWithUsageAsync(prompt, structured, execution.Token);

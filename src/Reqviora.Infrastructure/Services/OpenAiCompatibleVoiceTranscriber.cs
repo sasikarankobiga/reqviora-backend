@@ -9,7 +9,7 @@ namespace Reqviora.Infrastructure.Services;
 
 public sealed class OpenAiCompatibleVoiceTranscriber(
     HttpClient http,
-    IOptions<AiOptions> options) : IVoiceTranscriber
+    IOptions<AiOptions> options, AiUsageRecorder? accounting = null) : IVoiceTranscriber
 {
     public async Task<TranscriptDraft> TranscribeAsync(
         VoiceInputRequest request,
@@ -38,7 +38,10 @@ public sealed class OpenAiCompatibleVoiceTranscriber(
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", value.ApiKey);
             return message;
         }, "TRANSCRIPTION", value.MaxAttempts, value.BaseRetryMilliseconds,
-            value.MaxResponseCharacters, cancellationToken);
+            value.MaxResponseCharacters, cancellationToken, accounting: accounting,
+            accountingProvider: "openai_compatible_voice",
+            readUsage: root => ExternalProviderProtocol.ReadTokenUsage(root,
+                "usage", "input_tokens", "output_tokens", "total_tokens"));
         try
         {
             using var json = JsonDocument.Parse(body, new JsonDocumentOptions

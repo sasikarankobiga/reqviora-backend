@@ -1,0 +1,32 @@
+using Reqviora.Domain.Entities;
+
+namespace Reqviora.Api.Features.Privacy;
+
+public sealed record PrivacyReceipt(Guid Id, Guid UserId, string Kind, string Status, DateTimeOffset RequestedAt,
+    DateTimeOffset UpdatedAt, DateTimeOffset? ExpiresAt, Guid Revision, bool ExecutionEnabled)
+{
+    public sealed record Row(Guid Id, Guid UserId, PrivacyRequestKind Kind, PrivacyRequestState State,
+        long Created, long Changed, long? Expires, Guid Revision);
+
+    public static PrivacyReceipt From(PrivacyRequest row, long now) => From(new Row(row.Id, row.UserId,
+        row.Kind, row.State, row.CreatedUnix, row.ChangedUnix, row.ExpiresUnix, row.Revision), now);
+
+    public static PrivacyReceipt From(Row row, long now) => new(row.Id, row.UserId,
+        row.Kind == PrivacyRequestKind.Export ? "export" : "deletion",
+        row.State switch
+        {
+            PrivacyRequestState.Ready when row.Expires <= now => "expired",
+            PrivacyRequestState.Ready => "ready",
+            PrivacyRequestState.Expired => "expired",
+            PrivacyRequestState.PendingReview => "pending_review",
+            PrivacyRequestState.ApprovedHold => "approved_hold",
+            _ => "cancelled"
+        }, DateTimeOffset.FromUnixTimeSeconds(row.Created), DateTimeOffset.FromUnixTimeSeconds(row.Changed),
+        row.Expires.HasValue ? DateTimeOffset.FromUnixTimeSeconds(row.Expires.Value) : null, row.Revision, false);
+
+    public static AuditEvent Audit(Guid actor, Guid request, string action, int status, long now) => new()
+    {
+        UserId = actor, Method = "POST", Path = $"/internal/privacy/{action}/{request:N}",
+        StatusCode = status, OccurredAt = DateTimeOffset.FromUnixTimeSeconds(now)
+    };
+}

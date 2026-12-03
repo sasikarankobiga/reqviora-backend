@@ -18,6 +18,7 @@ using Reqviora.Application.Common.Interfaces;
 using Reqviora.Application.Features.AIOrchestration;
 using Reqviora.Application.Features.RequirementReview;
 using Reqviora.Application.Features.VoiceProcessing;
+using Reqviora.Api.Features.AIUsage;
 using Reqviora.Application.Features.DocumentIntelligence;
 using Reqviora.Infrastructure.Services;
 using Reqviora.Application.Features.Projects.DTOs;
@@ -60,6 +61,10 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.NotNull(paths["/api/policies/me/history"]?["get"]);
         Assert.NotNull(paths["/api/admin/ai-jobs/{jobId}/usage"]?["get"]);
         Assert.NotNull(paths["/api/admin/ai-jobs/usage/summary"]?["get"]);
+        Assert.NotNull(paths["/api/privacy/exports"]?["post"]?["requestBody"]);
+        Assert.NotNull(paths["/api/admin/privacy/deletions/{id}/approve"]?["post"]);
+        Assert.NotNull(paths["/api/admin/ai-usage/attempts"]?["get"]);
+        Assert.NotNull(paths["/api/projects/{projectId}/ai-usage/quota"]?["get"]);
     }
 
     [Theory]
@@ -1375,6 +1380,8 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
                 options.Provider = "Gemini";
                 options.GeminiApiKey = "fixture";
                 options.GeminiModel = "fixture";
+                options.MaxAttempts = 2;
+                options.BaseRetryMilliseconds = 10;
             });
             services.RemoveAll<IAIService>();
             services.AddHttpClient<IAIService, GeminiAiService>().ConfigurePrimaryHttpMessageHandler(() => new GeminiFixture());
@@ -1393,6 +1400,21 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             evidence = new[] { new { sourceId = "SRC-INPUT", locator = "line 1", quote = "Users need sign in" } }
         });
         extraction.EnsureSuccessStatusCode();
+        var usage = await owner.GetFromJsonAsync<UsageWindow>(path + "/ai-usage");
+        var measured = Assert.Single(usage!.Groups);
+        Assert.Equal(2, measured.Attempts);
+        Assert.Equal(1, measured.AttemptsWithReportedTotal);
+        Assert.Equal(31, measured.ReportedTotalTokens);
+        using (var other = CreateClient(_factory.OtherUser))
+            Assert.Equal(HttpStatusCode.Forbidden, (await other.GetAsync(path + "/ai-usage")).StatusCode);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+            var rows = await db.AiUsageAttempts.AsNoTracking().ToArrayAsync();
+            Assert.Equal(2, rows.Length);
+            Assert.Single(rows.Select(x => x.RequestId).Distinct());
+            Assert.Null(Assert.Single(rows, x => x.HttpStatus == 429).TotalTokens);
+        }
         var candidate = Assert.Single((await extraction.Content.ReadFromJsonAsync<RequirementExtractionPayload>())!.Candidates);
         var studioCandidates = await owner.GetFromJsonAsync<ReviewedRequirement[]>(path + "/requirements/candidates");
         Assert.Equal(candidate.Id, Assert.Single(studioCandidates!).Id);
@@ -1442,6 +1464,8 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
 
     private sealed class GeminiFixture : HttpMessageHandler
     {
+        private int _attempt;
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Equal("https://generativelanguage.googleapis.com/v1beta/models/fixture:generateContent",
@@ -1449,6 +1473,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             using var outgoing = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             Assert.Equal("application/json", outgoing.RootElement.GetProperty("generationConfig")
                 .GetProperty("responseMimeType").GetString());
+            if (Interlocked.Increment(ref _attempt) == 1) return new(HttpStatusCode.TooManyRequests);
             const string result = """
                 {"contractVersion":"1.0","candidates":[{"id":"REQ-LOGIN","title":"Sign in","description":"Users need sign in","languageCode":"en","confidence":0.95,"evidence":[{"sourceId":"SRC-INPUT","locator":"line 1","quote":"Users need sign in"}]}]}
                 """;
@@ -1456,7 +1481,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             {
                 Content = JsonContent.Create(new { candidates = new[] {
                     new { finishReason = "STOP", content = new { parts = new[] { new { text = result } } } }
-                } })
+                }, usageMetadata = new { promptTokenCount = 13, candidatesTokenCount = 18, totalTokenCount = 31 } })
             };
         }
     }

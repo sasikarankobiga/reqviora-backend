@@ -27,7 +27,7 @@ using Xunit;
 
 namespace Reqviora.Api.IntegrationTests;
 
-public sealed class AccountSecurityEndpointsTests
+public sealed partial class AccountSecurityEndpointsTests
 {
     [Fact]
     public async Task Unpublished_policy_cannot_be_accepted()

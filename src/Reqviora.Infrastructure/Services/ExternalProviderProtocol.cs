@@ -33,7 +33,10 @@ internal static class ExternalProviderProtocol
         int baseRetryMilliseconds,
         int maxResponseCharacters,
         CancellationToken cancellationToken,
-        bool respectRetryAfter = false)
+        bool respectRetryAfter = false,
+        AiUsageRecorder? accounting = null,
+        string? accountingProvider = null,
+        Func<JsonElement, AiTokenUsage?>? readUsage = null)
     {
         maxAttempts = Math.Clamp(maxAttempts, 1, 5);
         baseRetryMilliseconds = Math.Clamp(baseRetryMilliseconds, 10, 5000);
@@ -43,10 +46,14 @@ internal static class ExternalProviderProtocol
             try
             {
                 using var request = createRequest();
+                await using var tracked = accounting is null || accountingProvider is null
+                    ? null : await accounting.StartAsync(accountingProvider, cancellationToken);
                 using var response = await http.SendAsync(
                     request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                if (tracked is not null) tracked.HttpStatus = (int)response.StatusCode;
                 if (IsTransient(response.StatusCode) && attempt < maxAttempts)
                 {
+                    if (tracked is not null) await tracked.DisposeAsync();
                     var retryAfter = respectRetryAfter ? response.Headers.RetryAfter : null;
                     var providerDelay = retryAfter?.Delta ??
                         (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : TimeSpan.Zero);
@@ -62,8 +69,23 @@ internal static class ExternalProviderProtocol
                     throw new ExternalProviderException(
                         $"{providerName.ToUpperInvariant()}_HTTP_{(int)response.StatusCode}",
                         $"{providerName} provider returned HTTP {(int)response.StatusCode}.");
-                return await ReadBoundedAsync(response.Content, providerName, maxResponseCharacters,
-                    cancellationToken);
+                var body = await ReadBoundedAsync(response.Content, providerName, maxResponseCharacters, cancellationToken);
+                if (tracked is not null)
+                {
+                    tracked.BodyRead = true;
+                    if (readUsage is not null)
+                    {
+                        try
+                        {
+                            using var json = JsonDocument.Parse(body, new JsonDocumentOptions
+                                { AllowDuplicateProperties = false, MaxDepth = 32 });
+                            if (json.RootElement.ValueKind == JsonValueKind.Object)
+                                tracked.Tokens = readUsage(json.RootElement);
+                        }
+                        catch (JsonException) { }
+                    }
+                }
+                return body;
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {

@@ -33,6 +33,11 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 var aiRequestsPerMinute = builder.Configuration.GetValue("RateLimiting:AiRequestsPerMinute", 10);
 var stitchRequestsPerMinute = builder.Configuration.GetValue("RateLimiting:StitchRequestsPerMinute", 6);
+var rateLimitMode = builder.Configuration.GetValue("RateLimiting:Mode", "Local");
+if (rateLimitMode is not ("Local" or "Database" or "DistributedGateway"))
+    throw new InvalidOperationException("RateLimiting:Mode must be Local, Database or DistributedGateway.");
+builder.Services.AddScoped<Reqviora.Infrastructure.Services.DatabaseRateLimiter>();
+builder.Services.AddSingleton<Reqviora.Infrastructure.Services.AiUsageRecorder>();
 if (aiRequestsPerMinute is < 1 or > 120 || stitchRequestsPerMinute is < 1 or > 120)
     throw new InvalidOperationException("AI and Stitch request limits must be between 1 and 120 per minute.");
 
@@ -128,6 +133,8 @@ builder.Services.AddCors(options =>
 builder.Services.AddApplication();
 builder.Services.AddScoped<ReviewApiDecisionBoundary>();
 builder.Services.AddScoped<Reqviora.Api.Features.Authentication.EmailVerificationSender>();
+builder.Services.AddScoped<Reqviora.Api.Features.Privacy.PersonalExport>();
+builder.Services.AddScoped<Reqviora.Api.Features.AIUsage.AiAttemptQueries>();
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
@@ -167,8 +174,12 @@ if (app.Environment.IsDevelopment())
 
 app.UseCors("Frontend");
 app.UseAuthentication();
-app.UseRateLimiter();
+if (rateLimitMode == "Database")
+    app.UseMiddleware<DatabaseRateLimitMiddleware>();
+else
+    app.UseRateLimiter();
 app.UseAuthorization();
+app.UseMiddleware<AiUsageContextMiddleware>();
 
 app.MapGet("/", (IHostEnvironment environment) =>
         environment.IsDevelopment()

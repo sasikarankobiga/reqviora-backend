@@ -78,8 +78,8 @@ public static class ProductionConfigurationValidator
         }
 
         var rateLimitMode = configuration["RateLimiting:Mode"] ?? "Local";
-        Require(rateLimitMode is "Local" or "DistributedGateway",
-            "RateLimiting:Mode must be Local or DistributedGateway.");
+        Require(rateLimitMode is "Local" or "DistributedGateway" or "Database",
+            "RateLimiting:Mode must be Local, Database or DistributedGateway.");
         if (rateLimitMode == "DistributedGateway")
             Require(forwardedHeaders && trustedProxies.Length > 0,
                 "DistributedGateway rate limiting requires trusted forwarded-header configuration.");

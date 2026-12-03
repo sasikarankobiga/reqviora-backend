@@ -30,9 +30,26 @@ public sealed class FileStorageService(
         if (scan.Status == FileThreatScanStatus.Unavailable)
             logger.LogWarning("File storage is proceeding because antivirus is explicitly optional in this environment.");
         buffer.Position = 0;
-        await using (var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                         81920, FileOptions.Asynchronous | FileOptions.WriteThrough))
+        var created = false;
+        try
+        {
+            await using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                81920, FileOptions.Asynchronous | FileOptions.WriteThrough);
+            created = true;
             await buffer.CopyToAsync(file, cancellationToken);
+        }
+        catch
+        {
+            if (created)
+            {
+                try { File.Delete(destination); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogWarning("A partial private upload could not be removed.");
+                }
+            }
+            throw;
+        }
         return relative.Replace('\\', '/');
     }
 

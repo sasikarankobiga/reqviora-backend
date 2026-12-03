@@ -7,7 +7,7 @@ using Microsoft.Extensions.Options;
 
 namespace Reqviora.Infrastructure.Services;
 
-public sealed class AIService(HttpClient http, IOptions<AiOptions> options) : IAIService
+public sealed class AIService(HttpClient http, IOptions<AiOptions> options, AiUsageRecorder? accounting = null) : IAIService
 {
     public string ProviderName => "openai_compatible";
 
@@ -34,7 +34,7 @@ public sealed class AIService(HttpClient http, IOptions<AiOptions> options) : IA
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", value.ApiKey);
             return request;
         }, "AI", value.MaxAttempts, value.BaseRetryMilliseconds, value.MaxResponseCharacters,
-            cancellationToken);
+            cancellationToken, accounting: accounting, accountingProvider: ProviderName, readUsage: ReadUsage);
         try
         {
             using var json = JsonDocument.Parse(body, new JsonDocumentOptions
@@ -45,8 +45,7 @@ public sealed class AIService(HttpClient http, IOptions<AiOptions> options) : IA
             var content = json.RootElement.GetProperty("choices")[0].GetProperty("message")
                 .GetProperty("content").GetString()?.Trim();
             return !string.IsNullOrWhiteSpace(content)
-                ? new(content, ExternalProviderProtocol.ReadTokenUsage(json.RootElement,
-                    "usage", "prompt_tokens", "completion_tokens", "total_tokens"))
+                ? new(content, ReadUsage(json.RootElement))
                 : throw new ExternalProviderException("AI_INVALID_RESPONSE",
                     "AI provider returned an invalid response.");
         }
@@ -58,4 +57,7 @@ public sealed class AIService(HttpClient http, IOptions<AiOptions> options) : IA
                 "AI provider returned an invalid response.", exception);
         }
     }
+
+    private static AiTokenUsage? ReadUsage(JsonElement root) => ExternalProviderProtocol.ReadTokenUsage(root,
+        "usage", "prompt_tokens", "completion_tokens", "total_tokens");
 }
