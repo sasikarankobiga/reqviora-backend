@@ -53,6 +53,10 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.Contains("/api/projects/{projectId}/builder/steps/theme-brand", paths.Select(path => path.Key));
         Assert.Contains("/api/projects/{projectId}/builder/steps/review-preview", paths.Select(path => path.Key));
         Assert.NotNull(paths["/api/projects/{projectId}/builder/steps/theme-brand"]!["put"]!["responses"]!["409"]);
+        Assert.NotNull(paths["/api/projects/{projectId}/stitch/generate"]!["post"]);
+        Assert.NotNull(paths["/api/projects/{projectId}/stitch/designs/generate"]!["post"]);
+        Assert.NotNull(document["components"]?["schemas"]?["GenerateStitchCandidateRequest"]?["properties"]?["confirmExternalProcessing"]);
+        Assert.NotNull(document["components"]!["schemas"]!["StitchDesignGenerateRequest"]!["properties"]!["consentGranted"]);
     }
 
     [Theory]
@@ -143,6 +147,9 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         using var missingConsent = await owner.PostAsJsonAsync(route,
             new { body.prompt, body.deviceType, consentGranted = false });
         Assert.Equal(HttpStatusCode.BadRequest, missingConsent.StatusCode);
+        using var missingPolicy = await owner.PostAsJsonAsync(route, body);
+        Assert.Equal(HttpStatusCode.Forbidden, missingPolicy.StatusCode);
+        await DecideExternalAiPolicyAsync(owner, true);
         using var unavailable = await owner.PostAsJsonAsync(route, body);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
     }
@@ -1330,6 +1337,10 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             new { draft, expectedConcurrencyToken = (Guid?)null });
         initial.EnsureSuccessStatusCode();
         var initialDraft = (await initial.Content.ReadFromJsonAsync<ProjectDraftResponse>())!;
+        using var missingPolicy = await client.PostAsJsonAsync(path + "/stitch/designs/generate",
+            new { prompt = "Library", deviceType = "MOBILE", consentGranted = true });
+        Assert.Equal(HttpStatusCode.Forbidden, missingPolicy.StatusCode);
+        await DecideExternalAiPolicyAsync(client, true);
         using var generated = await client.PostAsJsonAsync(path + "/stitch/designs/generate",
             new { prompt = "Library", deviceType = "MOBILE", consentGranted = true });
         generated.EnsureSuccessStatusCode();
@@ -1358,6 +1369,27 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.Equal(editedDraft.ConcurrencyToken, repeatDraft.ConcurrencyToken);
         Assert.Equal("My imported edit", repeatDraft.Draft.GetProperty("studioV7").GetProperty("screens")[1]
             .GetProperty("name").GetString());
+
+        await DecideExternalAiPolicyAsync(client, false);
+        using var withdrawn = await client.PostAsJsonAsync(path + "/stitch/designs/import-preview", new { designRef });
+        Assert.Equal(HttpStatusCode.Forbidden, withdrawn.StatusCode);
+    }
+
+    private static async Task DecideExternalAiPolicyAsync(HttpClient client, bool accepted)
+    {
+        using var published = await client.GetAsync("/api/policies");
+        published.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(await published.Content.ReadAsStringAsync());
+        var policy = Assert.Single(json.RootElement.EnumerateArray(),
+            item => item.GetProperty("key").GetString() == "external-ai");
+        using var decision = await client.PostAsJsonAsync("/api/policies/me", new
+        {
+            key = "external-ai",
+            version = policy.GetProperty("version").GetString(),
+            sha256 = policy.GetProperty("sha256").GetString(),
+            accepted
+        });
+        decision.EnsureSuccessStatusCode();
     }
 
     private sealed class StitchFixture(bool asset) : HttpMessageHandler
@@ -1498,6 +1530,9 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         {
             builder.UseSetting("ConnectionStrings:ReqvioraDatabase", "Host=localhost;Database=unused");
             builder.UseSetting("Jwt:Key", "workflow-test-signing-key-at-least-32-characters");
+            builder.UseSetting("Policies:external-ai:Published", "true");
+            builder.UseSetting("Policies:external-ai:Version", "fixture-v1");
+            builder.UseSetting("Policies:external-ai:Text", "Synthetic provider consent for isolated integration tests only.");
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IHostedService>();

@@ -94,6 +94,7 @@ public sealed class AuthService(
         if (existingToken is null || !existingToken.User.EmailVerified || existingToken.User.IsDisabled)
             return Result<AuthResponseDto>.Failure("Invalid or expired refresh token.");
 
+        // Revoke only the replayed refresh token's successor chain, atomically.
         if (existingToken.RevokedAt is not null)
         {
             if (existingToken.ReplacedByTokenHash is { } successor)
