@@ -744,8 +744,14 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
         var documentId = JsonNode.Parse(await uploaded.Content.ReadAsStringAsync())!["id"]!.GetValue<Guid>();
 
-        using var parsed = await owner.PostAsync(
-            $"/api/projects/{factory.Project.Id}/documents/{documentId}/parse", null);
+        var url = $"/api/projects/{factory.Project.Id}/documents/{documentId}";
+        using var blocked = await owner.PostAsync(url + "/ocr", null);
+        Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
+        using var local = await owner.PostAsync(url + "/parse", null);
+        Assert.Equal(HttpStatusCode.OK, local.StatusCode);
+        Assert.Equal(0, factory.Ocr.Calls);
+        await DecideExternalAiPolicyAsync(owner, true);
+        using var parsed = await owner.PostAsync(url + "/ocr", null);
 
         Assert.Equal(HttpStatusCode.OK, parsed.StatusCode);
         Assert.Contains("OCR recovered requirement", await parsed.Content.ReadAsStringAsync());
@@ -770,8 +776,9 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         using var uploaded = await owner.PostAsync($"/api/projects/{factory.Project.Id}/documents", form);
         var documentId = JsonNode.Parse(await uploaded.Content.ReadAsStringAsync())!["id"]!.GetValue<Guid>();
 
+        await DecideExternalAiPolicyAsync(owner, true);
         using var parsed = await owner.PostAsync(
-            $"/api/projects/{factory.Project.Id}/documents/{documentId}/parse", null);
+            $"/api/projects/{factory.Project.Id}/documents/{documentId}/ocr", null);
 
         Assert.Equal(HttpStatusCode.OK, parsed.StatusCode);
         using var scope = factory.Services.CreateScope();
@@ -783,7 +790,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
 
         factory.Ocr.Fail = false;
         using var retried = await owner.PostAsync(
-            $"/api/projects/{factory.Project.Id}/documents/{documentId}/parse", null);
+            $"/api/projects/{factory.Project.Id}/documents/{documentId}/ocr", null);
         Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
         db.ChangeTracker.Clear();
         document = await db.ProjectDocuments.AsNoTracking().SingleAsync(item => item.Id == documentId);
@@ -1092,8 +1099,11 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         var saved = await draft.Content.ReadFromJsonAsync<ProjectDraftResponse>();
         Assert.NotNull(saved);
 
-        using var generated = await owner.PostAsJsonAsync(path + "/blueprints/generate",
-            new { requirementIds = new[] { requirement.Id }, expectedConcurrencyToken = saved.ConcurrencyToken });
+        var request = new { requirementIds = new[] { requirement.Id }, expectedConcurrencyToken = saved.ConcurrencyToken, useAi = true };
+        using var denied = await owner.PostAsJsonAsync(path + "/blueprints/generate", request);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        await DecideExternalAiPolicyAsync(owner, true);
+        using var generated = await owner.PostAsJsonAsync(path + "/blueprints/generate", request);
         Assert.Equal(HttpStatusCode.BadGateway, generated.StatusCode);
         var current = await owner.GetFromJsonAsync<ProjectDraftResponse>(path + "/drafts/current");
         Assert.NotNull(current);
