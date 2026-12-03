@@ -16,7 +16,7 @@ public sealed class AdminController(ReqvioraDbContext db, TimeProvider clock) : 
         int PendingAiJobs, int AuditEventsLast24Hours, int FailedLoginsLast24Hours);
     public sealed record AdminUserResponse(Guid Id, string Email, string DisplayName, bool EmailVerified,
         bool MfaEnabled, bool IsDisabled, DateTimeOffset? DisabledAt, string? DisabledReason,
-        string Role, int SessionVersion);
+        string Role, int SessionVersion, int ProjectCount = 0);
     // The general administration directory is intentionally metadata-only. Project content,
     // owner contact details, drafts, snapshots, and exports require a separately audited
     // support workflow and must never be returned by a directory endpoint.
@@ -80,7 +80,7 @@ public sealed class AdminController(ReqvioraDbContext db, TimeProvider clock) : 
                 user.MfaEnabled, user.IsDisabled, user.DisabledAt, user.DisabledReason,
                 user.RoleId == null ? "User" : db.Roles.Where(role => role.Id == user.RoleId)
                     .Select(role => role.Name).SingleOrDefault() ?? "User",
-                user.SessionVersion))
+                user.SessionVersion, db.Projects.Count(project => project.OwnerId == user.Id)))
             .ToArrayAsync(ct);
         return Ok(new PageResponse<AdminUserResponse>(page, pageSize, total, items));
     }
@@ -232,7 +232,7 @@ public sealed class AdminController(ReqvioraDbContext db, TimeProvider clock) : 
                 user.MfaEnabled, user.IsDisabled, user.DisabledAt, user.DisabledReason,
                 user.RoleId == null ? "User" : db.Roles.Where(role => role.Id == user.RoleId)
                     .Select(role => role.Name).SingleOrDefault() ?? "User",
-                user.SessionVersion)).SingleAsync(ct);
+                user.SessionVersion, db.Projects.Count(project => project.OwnerId == user.Id))).SingleAsync(ct);
 
     private Guid RequireUserId() => Guid.TryParse(
         User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var id)

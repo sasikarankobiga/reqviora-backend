@@ -83,7 +83,8 @@ public sealed class AdminDirectoryController : ControllerBase
                 user.Email,
                 user.EmailVerified,
                 user.MfaEnabled,
-                user.RoleId
+                user.RoleId,
+                ProjectCount = _db.Projects.Count(project => project.OwnerId == user.Id)
             })
             .ToListAsync(ct);
 
