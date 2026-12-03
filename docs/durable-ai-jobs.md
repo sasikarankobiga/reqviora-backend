@@ -40,3 +40,7 @@ The AI provider timeout and credential remain in the `AI` section. Credentials m
 - Review-only idempotent scripts: `database/deployment/20261125_postgresql_pending.sql` and `database/deployment/20261125_sqlserver_pending.sql`
 
 The PostgreSQL migration enables RLS and removes table access from `PUBLIC` and any existing Supabase client roles. The backend database identity still needs the intended private table privileges. Do not apply either script to a shared or production database without human approval and a disposable-database migration test.
+
+## Gemini completion provider
+
+Set `AI__Enabled=true`, `AI__Provider=Gemini`, `AI__GeminiModel` to an approved model ID and `AI__GeminiApiKey` through your secret store. Durable jobs use Gemini text generation. Structured request paths use Gemini JSON mode and keep the existing application contract validation. The OpenAI-compatible completion provider remains the default. Voice transcription continues to use the separate `AI__Endpoint`, `AI__ApiKey` and `AI__TranscriptionModel` settings.

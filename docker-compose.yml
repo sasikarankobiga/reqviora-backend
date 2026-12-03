@@ -23,6 +23,9 @@ services:
       DataProtection__CertificatePassword: ${DATA_PROTECTION_CERTIFICATE_PASSWORD:?Set DATA_PROTECTION_CERTIFICATE_PASSWORD in .env}
       AI__ApiKey: ${AI__APIKEY:-}
       AI__Enabled: ${AI__ENABLED:-false}
+      AI__Provider: ${AI__PROVIDER:-OpenAICompatible}
+      AI__GeminiApiKey: ${AI__GEMINIAPIKEY:-}
+      AI__GeminiModel: ${AI__GEMINIMODEL:-}
       AI__Endpoint: ${AI__ENDPOINT:-https://api.openai.com/v1/}
       AI__Model: ${AI__MODEL:-gpt-5-mini}
       AI__TranscriptionModel: ${AI__TRANSCRIPTIONMODEL:-gpt-4o-mini-transcribe}

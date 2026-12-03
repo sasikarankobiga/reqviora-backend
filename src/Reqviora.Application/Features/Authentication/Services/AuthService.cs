@@ -15,10 +15,6 @@ public sealed class AuthService(
     IUnitOfWork unitOfWork,
     TimeProvider timeProvider) : IAuthService
 {
-    public AuthService(IUserRepository users, ITokenService tokens, IPasswordHasher<User> passwordHasher,
-        IUnitOfWork unitOfWork, TimeProvider timeProvider)
-        : this(users, tokens, passwordHasher, NoLoginSecurity.Instance, unitOfWork, timeProvider) { }
-
     public async Task<Result<AuthResponseDto>> LoginAsync(LoginRequestDto request, CancellationToken cancellationToken = default)
     {
         var user = await users.GetByEmailAsync(NormalizeEmail(request.Email), cancellationToken);
@@ -167,14 +163,4 @@ public sealed class AuthService(
 
     private static string NormalizeEmail(string email) => email.Trim().ToUpperInvariant();
 
-    private sealed class NoLoginSecurity : ILoginSecurityService
-    {
-        public static readonly NoLoginSecurity Instance = new();
-        public Task<bool> RequiresOtpAsync(User user, string ipAddress, string deviceId, CancellationToken cancellationToken) => Task.FromResult(false);
-        public bool ValidateOtp(User user, string code) => true;
-        public Task<bool> VerifyLoginOtpAsync(User user, string ipAddress, string deviceId, string? code, CancellationToken cancellationToken) => Task.FromResult(false);
-        public Task<bool> IsAdminAsync(User user, CancellationToken cancellationToken) => Task.FromResult(false);
-        public Task RecordAsync(User? user, string normalizedEmail, string ipAddress, string deviceId, bool succeeded,
-            bool otpRequired, CancellationToken cancellationToken) => Task.CompletedTask;
-    }
 }

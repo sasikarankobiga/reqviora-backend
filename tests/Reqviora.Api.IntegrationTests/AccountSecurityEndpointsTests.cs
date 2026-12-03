@@ -119,8 +119,11 @@ public sealed class AccountSecurityEndpointsTests
         using var factory = new AccountApiFactory();
         factory.VerifySeedUser();
         using var client = factory.CreateClient();
-        using var login = await client.PostAsJsonAsync("/api/auth/login",
+        using var challenge = await client.PostAsJsonAsync("/api/auth/login",
             new { email = factory.User.Email, password = "Initial-Password-123!" });
+        Assert.Equal(HttpStatusCode.Unauthorized, challenge.StatusCode);
+        using var login = await client.PostAsJsonAsync("/api/auth/login",
+            new { email = factory.User.Email, password = "Initial-Password-123!", otpCode = factory.Email.LastBody() });
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
 
         if (endpoint == "/api/auth/login")
@@ -154,7 +157,10 @@ public sealed class AccountSecurityEndpointsTests
         Assert.Equal(HttpStatusCode.Unauthorized, blocked.StatusCode);
         using var confirmed = await client.PostAsJsonAsync("/api/account-security/email-verification/confirm", new { token = factory.Email.LastToken() });
         Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
-        using var login = await client.PostAsJsonAsync("/api/auth/login", credentials);
+        using var challenge = await client.PostAsJsonAsync("/api/auth/login", credentials);
+        Assert.Equal(HttpStatusCode.Unauthorized, challenge.StatusCode);
+        using var login = await client.PostAsJsonAsync("/api/auth/login", new
+        { credentials.email, credentials.password, otpCode = factory.Email.LastBody() });
         Assert.True(login.StatusCode == HttpStatusCode.OK, await login.Content.ReadAsStringAsync());
     }
 
@@ -254,7 +260,7 @@ public sealed class AccountSecurityEndpointsTests
     }
 
     [Fact]
-    public async Task Suspicious_login_without_enrolled_mfa_uses_single_use_email_code()
+    public async Task Every_ordinary_login_uses_a_single_use_email_code()
     {
         using var factory = new AccountApiFactory();
         factory.VerifySeedUser();
@@ -264,24 +270,43 @@ public sealed class AccountSecurityEndpointsTests
         async Task<HttpResponseMessage> Login(string device, string? code = null) =>
             await client.PostAsJsonAsync("/api/auth/login", new { email = address, password, deviceId = device, otpCode = code });
         using var first = await Login("known-device");
-        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        Assert.Equal(0, factory.Email.Count);
-        using var challenge = await Login("new-device");
-        Assert.Equal(HttpStatusCode.Unauthorized, challenge.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, first.StatusCode);
+        Assert.Equal(1, factory.Email.Count);
         var otp = factory.Email.LastBody();
         Assert.Matches("^[0-9]{6}$", otp);
         using var wrongDevice = await Login("another-device", otp);
         Assert.Equal(HttpStatusCode.Unauthorized, wrongDevice.StatusCode);
-        using var accepted = await Login("new-device", otp);
+        using var accepted = await Login("known-device", otp);
         Assert.True(accepted.StatusCode == HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
-        using var replay = await Login("new-device", otp);
+        using var replay = await Login("known-device", otp);
         Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
-        using var normal = await Login("new-device");
-        Assert.Equal(HttpStatusCode.OK, normal.StatusCode);
+        using var nextLogin = await Login("known-device");
+        Assert.Equal(HttpStatusCode.Unauthorized, nextLogin.StatusCode);
+        Assert.Equal(2, factory.Email.Count);
     }
 
     [Fact]
-    public async Task Suspicious_login_wrong_code_consumes_challenge_and_expired_code_is_rejected()
+    public async Task Ordinary_user_with_totp_enrolled_still_requires_email_otp()
+    {
+        using var factory = new AccountApiFactory();
+        factory.EnableSeedMfa();
+        using var client = factory.CreateClient();
+        var request = new
+        {
+            email = factory.User.Email,
+            password = "Initial-Password-123!",
+            deviceId = "ordinary-with-totp"
+        };
+        using var challenge = await client.PostAsJsonAsync("/api/auth/login", request);
+        Assert.Equal(HttpStatusCode.Unauthorized, challenge.StatusCode);
+        Assert.Equal(1, factory.Email.Count);
+        using var accepted = await client.PostAsJsonAsync("/api/auth/login", new
+        { request.email, request.password, request.deviceId, otpCode = factory.Email.LastBody() });
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+    }
+
+    [Fact]
+    public async Task Email_login_challenge_allows_five_attempts_then_locks_and_rejects_expiry()
     {
         using var factory = new AccountApiFactory();
         factory.VerifySeedUser();
@@ -289,16 +314,17 @@ public sealed class AccountSecurityEndpointsTests
         async Task<HttpResponseMessage> Login(string device, string? code = null) =>
             await client.PostAsJsonAsync("/api/auth/login", new
             { email = factory.User.Email, password = "Initial-Password-123!", deviceId = device, otpCode = code });
-        using var first = await Login("known");
-        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         using var challenge = await Login("new");
         Assert.Equal(HttpStatusCode.Unauthorized, challenge.StatusCode);
         var otp = factory.Email.LastBody();
         var wrongCode = otp == "000000" ? "000001" : "000000";
-        using var wrong = await Login("new", wrongCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
-        using var used = await Login("new", otp);
-        Assert.Equal(HttpStatusCode.Unauthorized, used.StatusCode);
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            using var wrong = await Login("new", wrongCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        }
+        using var locked = await Login("new", otp);
+        Assert.Equal(HttpStatusCode.Unauthorized, locked.StatusCode);
         using var second = await Login("new");
         Assert.Equal(HttpStatusCode.Unauthorized, second.StatusCode);
         var secondOtp = factory.Email.LastBody();
@@ -306,6 +332,154 @@ public sealed class AccountSecurityEndpointsTests
         factory.ExpireAccountTokens();
         using var expired = await Login("new", secondOtp);
         Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
+    }
+
+    [Fact]
+    public async Task Email_login_challenge_is_consumed_once_under_concurrent_verification()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var firstClient = factory.CreateClient();
+        using var secondClient = factory.CreateClient();
+        var request = new
+        {
+            email = factory.User.Email,
+            password = "Initial-Password-123!",
+            deviceId = "concurrent-device"
+        };
+        using var challenge = await firstClient.PostAsJsonAsync("/api/auth/login", request);
+        Assert.Equal(HttpStatusCode.Unauthorized, challenge.StatusCode);
+        var otp = factory.Email.LastBody();
+
+        var attempts = await Task.WhenAll(
+            firstClient.PostAsJsonAsync("/api/auth/login", new
+            { request.email, request.password, request.deviceId, otpCode = otp }),
+            secondClient.PostAsJsonAsync("/api/auth/login", new
+            { request.email, request.password, request.deviceId, otpCode = otp }));
+        try
+        {
+            Assert.Single(attempts, response => response.StatusCode == HttpStatusCode.OK);
+            Assert.Single(attempts, response => response.StatusCode == HttpStatusCode.Unauthorized);
+        }
+        finally
+        {
+            foreach (var response in attempts) response.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Email_login_delivery_failure_invalidates_the_challenge_and_issues_no_session()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        factory.Email.NextFailure = new EmailDeliveryException("SMTP_TIMEOUT", true);
+        using var client = factory.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/auth/login", new
+        { email = factory.User.Email, password = "Initial-Password-123!", deviceId = "delivery-failure" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(0, factory.Email.Count);
+        using var scope = factory.Services.CreateScope();
+        var token = await scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>()
+            .AccountActionTokens.AsNoTracking().SingleAsync(x => x.Purpose == AccountActionPurpose.SuspiciousLogin);
+        Assert.NotNull(token.ConsumedAt);
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>()
+            .RefreshTokens.Where(x => x.UserId == factory.User.Id && x.Id != factory.RefreshToken.Id).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Browser_session_keeps_refresh_token_http_only_and_requires_csrf_for_rotation_and_logout()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = factory.CreateClient();
+        var credentials = new
+        {
+            email = factory.User.Email,
+            password = "Initial-Password-123!",
+            deviceId = "browser-session"
+        };
+        using var challenge = await client.PostAsJsonAsync("/api/auth/browser/login", credentials);
+        Assert.Equal(HttpStatusCode.Unauthorized, challenge.StatusCode);
+        using var login = await client.PostAsJsonAsync("/api/auth/browser/login", new
+        { credentials.email, credentials.password, credentials.deviceId, otpCode = factory.Email.LastBody() });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var loginJson = await login.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("refreshToken", loginJson, StringComparison.OrdinalIgnoreCase);
+        var cookies = login.Headers.GetValues("Set-Cookie").ToArray();
+        var refresh = Assert.Single(cookies, value => value.StartsWith("__Host-reqviora.refresh=", StringComparison.Ordinal));
+        var csrf = Assert.Single(cookies, value => value.StartsWith("__Host-reqviora.csrf=", StringComparison.Ordinal));
+        Assert.Contains("httponly", refresh, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("secure", refresh, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", refresh, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", csrf, StringComparison.OrdinalIgnoreCase);
+        var refreshPair = refresh.Split(';', 2)[0];
+        var csrfPair = csrf.Split(';', 2)[0];
+        var csrfValue = csrfPair.Split('=', 2)[1];
+        using var loginBody = JsonDocument.Parse(loginJson);
+        Assert.Equal(csrfValue, loginBody.RootElement.GetProperty("csrfToken").GetString());
+
+        using var anonymous = factory.CreateClient();
+        using var noCookies = await anonymous.GetAsync("/api/auth/browser/csrf");
+        Assert.Equal(HttpStatusCode.Unauthorized, noCookies.StatusCode);
+        using var restoreRequest = new HttpRequestMessage(HttpMethod.Get, "/api/auth/browser/csrf");
+        restoreRequest.Headers.Add("Origin", "https://app.example.test");
+        restoreRequest.Headers.Add("Cookie", refreshPair + "; " + csrfPair);
+        using var restored = await client.SendAsync(restoreRequest);
+        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
+        Assert.Equal("https://app.example.test",
+            Assert.Single(restored.Headers.GetValues("Access-Control-Allow-Origin")));
+        Assert.True(restored.Headers.CacheControl?.NoStore);
+        using var restoredBody = JsonDocument.Parse(await restored.Content.ReadAsStringAsync());
+        Assert.Equal(csrfValue, restoredBody.RootElement.GetProperty("csrfToken").GetString());
+
+        using var missingCsrf = new HttpRequestMessage(HttpMethod.Post, "/api/auth/browser/refresh");
+        missingCsrf.Headers.Add("Cookie", refreshPair + "; " + csrfPair);
+        using var denied = await client.SendAsync(missingCsrf);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+
+        using var refreshRequest = new HttpRequestMessage(HttpMethod.Post, "/api/auth/browser/refresh");
+        refreshRequest.Headers.Add("Cookie", refreshPair + "; " + csrfPair);
+        refreshRequest.Headers.Add("X-CSRF-Token", csrfValue);
+        using var refreshed = await client.SendAsync(refreshRequest);
+        Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
+        Assert.DoesNotContain("refreshToken", await refreshed.Content.ReadAsStringAsync(),
+            StringComparison.OrdinalIgnoreCase);
+        var rotated = refreshed.Headers.GetValues("Set-Cookie").ToArray();
+        var rotatedRefresh = Assert.Single(rotated,
+            value => value.StartsWith("__Host-reqviora.refresh=", StringComparison.Ordinal)).Split(';', 2)[0];
+        var rotatedCsrf = Assert.Single(rotated,
+            value => value.StartsWith("__Host-reqviora.csrf=", StringComparison.Ordinal)).Split(';', 2)[0];
+        var rotatedCsrfValue = rotatedCsrf.Split('=', 2)[1];
+        Assert.NotEqual(csrfValue, rotatedCsrfValue);
+
+        using var logoutRequest = new HttpRequestMessage(HttpMethod.Post, "/api/auth/browser/logout");
+        logoutRequest.Headers.Add("Cookie", rotatedRefresh + "; " + rotatedCsrf);
+        logoutRequest.Headers.Add("X-CSRF-Token", rotatedCsrfValue);
+        using var logout = await client.SendAsync(logoutRequest);
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+    }
+
+    [Fact]
+    public async Task Credentialed_cors_allows_only_the_configured_browser_origin()
+    {
+        using var factory = new AccountApiFactory();
+        using var client = factory.CreateClient();
+        async Task<HttpResponseMessage> Preflight(string origin)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Options, "/api/auth/browser/refresh");
+            request.Headers.Add("Origin", origin);
+            request.Headers.Add("Access-Control-Request-Method", "POST");
+            return await client.SendAsync(request);
+        }
+
+        using var allowed = await Preflight("https://app.example.test");
+        Assert.Equal("https://app.example.test",
+            Assert.Single(allowed.Headers.GetValues("Access-Control-Allow-Origin")));
+        Assert.Equal("true", Assert.Single(allowed.Headers.GetValues("Access-Control-Allow-Credentials")));
+        using var denied = await Preflight("https://evil.example.test");
+        Assert.False(denied.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.False(denied.Headers.Contains("Access-Control-Allow-Credentials"));
     }
 
     [Fact]
@@ -796,7 +970,9 @@ public sealed class AccountSecurityEndpointsTests
 
     private sealed class AccountApiFactory : WebApplicationFactory<Program>
     {
-        private readonly SqliteConnection _connection = new("Data Source=:memory:");
+        // Keep the database alive while giving each HTTP request its own connection.
+        private readonly SqliteConnection _connection = new(
+            $"Data Source=reqviora-account-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False");
         private readonly bool _admin;
         private readonly bool _failVerificationTokenSave;
         private readonly BillingOptions? _billing;
@@ -1008,6 +1184,7 @@ public sealed class AccountSecurityEndpointsTests
             builder.UseSetting("ConnectionStrings:ReqvioraDatabase", "Host=localhost;Database=unused");
             builder.UseSetting("Jwt:Key", "account-test-signing-key-at-least-32-characters");
             builder.UseSetting("AccountLinks:BaseUrl", "https://app.example.test");
+            builder.UseSetting("Cors:AllowedOrigins:0", "https://app.example.test");
             if (_admin) builder.UseSetting("Security:AdminEmails:0", User.Email);
             if (_admin) builder.UseSetting("Security:AdminEmails:1", "supervisor@example.test");
             if (_billing is not null)
@@ -1024,7 +1201,7 @@ public sealed class AccountSecurityEndpointsTests
                 services.RemoveAll<IEmailService>();
                 services.AddDbContext<ReqvioraDbContext>(options =>
                 {
-                    options.UseSqlite(_connection);
+                    options.UseSqlite(_connection.ConnectionString);
                     if (_failVerificationTokenSave) options.AddInterceptors(new VerificationTokenSaveFailure());
                 });
                 services.AddSingleton<IEmailService>(Email);

@@ -237,11 +237,20 @@ public static class DependencyInjection
         services.Configure<ProjectInvitationOptions>(configuration.GetSection(ProjectInvitationOptions.SectionName));
         services.Configure<BillingOptions>(configuration.GetSection(BillingOptions.SectionName));
         var ai = configuration.GetSection(AiOptions.SectionName).Get<AiOptions>() ?? new AiOptions();
-        services.AddHttpClient<IAIService, AIService>(client =>
+        if (ai.UsesGemini)
+            services.AddHttpClient<IAIService, GeminiAiService>(client => client.Timeout = Timeout.InfiniteTimeSpan)
+                .RedactLoggedHeaders(["x-goog-api-key"])
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        else if (string.Equals(ai.Provider, "OpenAICompatible", StringComparison.OrdinalIgnoreCase))
+            services.AddHttpClient<IAIService, AIService>(client =>
+            {
+                client.BaseAddress = new Uri(ai.Endpoint, UriKind.Absolute);
+                client.Timeout = TimeSpan.FromSeconds(Math.Clamp(ai.TimeoutSeconds, 10, 600));
+            });
+        else
         {
-            client.BaseAddress = new Uri(ai.Endpoint, UriKind.Absolute);
-            client.Timeout = TimeSpan.FromSeconds(Math.Clamp(ai.TimeoutSeconds, 10, 600));
-        });
+            throw new InvalidOperationException("AI:Provider must be OpenAICompatible or Gemini.");
+        }
         services.AddScoped<IStructuredAiProvider, StructuredAiProvider>();
         services.AddHttpClient<IVoiceTranscriber, OpenAiCompatibleVoiceTranscriber>(client =>
         {

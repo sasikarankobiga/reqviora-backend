@@ -9,6 +9,54 @@ namespace Reqviora.Infrastructure.Tests;
 public sealed class AiAndTranscriptionHttpAdapterTests
 {
     [Fact]
+    public async Task Gemini_uses_native_json_mode_and_retries_quota_responses()
+    {
+        var handler = new RecordingHandler(
+            _ => Json(HttpStatusCode.TooManyRequests, "quota"),
+            request =>
+            {
+                Assert.Equal("protocol-test-key", request.Headers.GetValues("x-goog-api-key").Single());
+                return Json(HttpStatusCode.OK,
+                    """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"ignored"},{"text":"{\"result\":true}"}]}}]}""");
+            });
+
+        Assert.Equal("""{"result":true}""", await Gemini(handler).CompleteJsonAsync("Analyze the brief"));
+        Assert.Equal(2, handler.Calls);
+        Assert.All(handler.Uris, uri => Assert.Equal(
+            "https://generativelanguage.googleapis.com/v1beta/models/approved-model:generateContent", uri));
+        Assert.All(handler.Bodies, body => Assert.Contains(
+            "\"responseMimeType\":\"application/json\"", body, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("""{"promptFeedback":{"blockReason":"SAFETY"}}""")]
+    [InlineData("""{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"partial"}]}}]}""")]
+    public async Task Gemini_rejects_blocked_or_incomplete_results(string payload)
+    {
+        var handler = new RecordingHandler(_ => Json(HttpStatusCode.OK, payload));
+        var error = await Assert.ThrowsAsync<ExternalProviderException>(() => Gemini(handler).CompleteAsync("Draft"));
+        Assert.Equal("GEMINI_INVALID_RESPONSE", error.Code);
+    }
+
+    [Fact]
+    public async Task Gemini_rejects_invalid_model_before_sending_the_key()
+    {
+        var handler = new RecordingHandler(_ => Json(HttpStatusCode.OK, "{}"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Gemini(handler, "../invalid").CompleteAsync("Draft"));
+        Assert.Equal(0, handler.Calls);
+    }
+
+    private static GeminiAiService Gemini(HttpMessageHandler handler, string model = "approved-model") =>
+        new(Client(handler), Microsoft.Extensions.Options.Options.Create(new AiOptions
+        {
+            Enabled = true,
+            GeminiModel = model,
+            GeminiApiKey = "protocol-test-key",
+            MaxAttempts = 2,
+            BaseRetryMilliseconds = 10
+        }));
+
+    [Fact]
     public async Task Completion_constructs_authenticated_model_request_and_reads_structured_content()
     {
         var handler = new RecordingHandler(_ => Json(HttpStatusCode.OK,
