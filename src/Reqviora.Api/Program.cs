@@ -93,6 +93,8 @@ builder.Services.AddCors(options =>
             policy.WithOrigins(allowedOrigins)
                 .AllowAnyHeader()
                 .AllowAnyMethod();
+            if (builder.Configuration.GetValue("BrowserSession:Enabled", false))
+                policy.AllowCredentials();
         }
     });
 });
