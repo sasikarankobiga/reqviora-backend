@@ -44,6 +44,30 @@ public sealed class BlueprintsController(ReqvioraDbContext db, ProjectDraftServi
             .Select(ProjectApiAccess.ToResponse).ToArray());
     }
 
+    [HttpGet("studio-preview")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<StudioBlueprintPreviewResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<StudioBlueprintPreviewResponse>> PreviewStudio(
+        Guid projectId, CancellationToken cancellationToken)
+    {
+        await RequireReadAsync(projectId, cancellationToken);
+        var snapshot = await ProjectApiAccess.FindCurrentVersionAsync(db, projectId, cancellationToken);
+        if (snapshot is null)
+            return NotFound();
+        using var draft = JsonDocument.Parse(snapshot.DraftJson);
+        if (draft.RootElement.ValueKind != JsonValueKind.Object ||
+            !draft.RootElement.TryGetProperty("studioV7", out var studio))
+            return NotFound();
+
+        var baseline = snapshot.BlueprintJson is { } json ? BlueprintJsonContract.Parse(json) : null;
+        var projection = StudioBlueprintProjection.Map(projectId, snapshot.Version, studio, baseline);
+        return Ok(new StudioBlueprintPreviewResponse(snapshot.Version, projection));
+    }
+
+    public sealed record StudioBlueprintPreviewResponse(int DraftVersion, StudioBlueprintPreview Projection);
+
     [HttpPut("current")]
     [ProducesResponseType<ProjectDraftResponse>(StatusCodes.Status200OK)]
     public async Task<ActionResult<ProjectDraftResponse>> Save(

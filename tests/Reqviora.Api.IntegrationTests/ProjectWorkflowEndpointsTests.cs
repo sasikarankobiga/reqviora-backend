@@ -54,6 +54,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
     [Theory]
     [InlineData("/api/projects/{0}/drafts/current")]
     [InlineData("/api/projects/{0}/blueprints/current")]
+    [InlineData("/api/projects/{0}/blueprints/studio-preview")]
     [InlineData("/api/projects/{0}/requirements")]
     [InlineData("/api/projects/{0}/features")]
     [InlineData("/api/projects/{0}/screens")]
@@ -90,6 +91,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
     [Theory]
     [InlineData("/api/projects/{0}/drafts/current")]
     [InlineData("/api/projects/{0}/blueprints/current")]
+    [InlineData("/api/projects/{0}/blueprints/studio-preview")]
     [InlineData("/api/projects/{0}/requirements")]
     [InlineData("/api/projects/{0}/features")]
     [InlineData("/api/projects/{0}/screens")]
@@ -123,6 +125,38 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             $"/api/projects/{_factory.Project.Id}/exports/from-revision/{Guid.NewGuid()}",
             null);
         Assert.Equal(HttpStatusCode.Forbidden, export.StatusCode);
+    }
+
+    [Fact]
+    public async Task Studio_projection_reads_saved_draft_without_creating_a_canonical_version()
+    {
+        using var owner = CreateClient(_factory.Owner);
+        var path = $"/api/projects/{_factory.Project.Id}";
+        using var saved = await owner.PutAsJsonAsync(path + "/drafts/current", new
+        {
+            draft = new
+            {
+                studioV7 = new
+                {
+                    schemaVersion = "studio-v8.2", target = "Mobile",
+                    screens = new[] { new { id = "sc-1", name = "Home",
+                        features = new[] { "Quick links" }, elements = new[] { "Header" } } }
+                }
+            },
+            expectedConcurrencyToken = (Guid?)null
+        });
+        saved.EnsureSuccessStatusCode();
+        var before = await saved.Content.ReadFromJsonAsync<ProjectDraftResponse>();
+        using var response = await owner.GetAsync(path + "/blueprints/studio-preview");
+        response.EnsureSuccessStatusCode();
+        var projection = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["projection"]!;
+        Assert.Equal("studio-blueprint-v1", projection["mappingVersion"]!.GetValue<string>());
+        Assert.Equal("Home", projection["blueprint"]!["screens"]![0]!["name"]!.GetValue<string>());
+        Assert.NotEmpty(projection["issues"]!.AsArray());
+        using var canonical = await owner.GetAsync(path + "/blueprints/current");
+        Assert.Equal(HttpStatusCode.NotFound, canonical.StatusCode);
+        var after = await owner.GetFromJsonAsync<ProjectDraftResponse>(path + "/drafts/current");
+        Assert.Equal(before!.ConcurrencyToken, after!.ConcurrencyToken);
     }
 
     [Fact]

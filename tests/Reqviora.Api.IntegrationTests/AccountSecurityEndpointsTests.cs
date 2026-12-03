@@ -464,6 +464,24 @@ public sealed class AccountSecurityEndpointsTests
     }
 
     [Fact]
+    public async Task Admin_ai_capabilities_distinguish_configuration_from_live_design_support()
+    {
+        using var factory = new AccountApiFactory(admin: true);
+        factory.EnableSeedMfa();
+        using var client = factory.AuthenticatedClient();
+        using var response = await client.GetAsync("/api/admin/ai-jobs/capabilities");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var completion = document.RootElement.GetProperty("completion");
+        Assert.Equal("openai_compatible", completion.GetProperty("provider").GetString());
+        Assert.Equal("disabled", completion.GetProperty("status").GetString());
+        var design = document.RootElement.GetProperty("screenDesign");
+        Assert.Equal("stitch", design.GetProperty("provider").GetString());
+        Assert.Equal("unavailable", design.GetProperty("status").GetString());
+        Assert.Empty(design.GetProperty("supportedOperations").EnumerateArray());
+    }
+
+    [Fact]
     public async Task OpenApi_publishes_browser_response_and_csrf_header_without_bearer_requirement()
     {
         using var factory = new AccountApiFactory();

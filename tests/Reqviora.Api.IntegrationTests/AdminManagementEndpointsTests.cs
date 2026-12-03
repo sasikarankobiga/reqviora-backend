@@ -73,6 +73,7 @@ public sealed class AdminManagementEndpointsTests
     [InlineData("GET", "/api/admin/ai-jobs")]
     [InlineData("GET", "/api/admin/ai-jobs/summary")]
     [InlineData("GET", "/api/admin/ai-jobs/health")]
+    [InlineData("GET", "/api/admin/ai-jobs/capabilities")]
     [InlineData("GET", "/api/admin/validation/summary")]
     [InlineData("GET", "/api/admin/validation/trends")]
     [InlineData("GET", "/api/admin/exports/jobs")]

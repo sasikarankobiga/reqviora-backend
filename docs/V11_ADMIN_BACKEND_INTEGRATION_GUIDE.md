@@ -40,3 +40,6 @@ Use bearer credentials, refresh sessions through the existing authenticated clie
 - Confirm actual CI results for the final commit and run Flutter end-to-end tests using the real authenticated entry point.
 
 The added backend regression cases exercise anonymous access across the admin route groups. They do not substitute for authenticated UI acceptance or live provider testing.
+## AI provider capabilities
+
+`GET /api/admin/ai-jobs/capabilities` requires administrator authorization. The response separates `completion` from `screenDesign`. Each contains `provider`, `status`, and `supportedOperations`. Completion status reports configuration only. `configured` is possible without a live provider call. Stitch returns `unavailable` with an empty operations list until REQVIORA can route authorized design requests through a supported Stitch integration.

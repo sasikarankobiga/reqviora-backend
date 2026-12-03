@@ -21,6 +21,10 @@ Send `Authorization: Bearer <accessToken>` to protected API routes. Self-service
 
 ## Runtime endpoints
 
+Studio clients can call `GET /api/projects/{projectId}/blueprints/studio-preview` with a bearer access token. The API returns `{draftVersion,projection:{mappingVersion,sourceVersion,blueprint,issues}}` from the current persisted draft version. It returns 404 when no Studio state is saved, 403 across project boundaries, and 400 for an unsupported Studio schema or malformed input.
+
+`studio-blueprint-v1` accepts `studio-v7.1`, `studio-v8.0`, and `studio-v8.2` (the locked V10 format). It projects platforms, screens, feature labels, supported component kinds and navigation. A feature can inherit requirement links from one exact-name match in the current canonical Blueprint. Missing links and unsupported components or rules are reported in `issues`. Studio approval flags are ignored. This endpoint does not write a Blueprint, validate for approval, or project theme, assets and custom interaction behavior. Keep the original Studio draft for editing.
+
 - Development API base URL: `https://localhost:5001` or the URL printed by `dotnet run --project src/Reqviora.Api`.
 - OpenAPI JSON: `/swagger/v1/swagger.json`.
 - Swagger UI: `/swagger`.
