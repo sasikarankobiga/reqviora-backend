@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Reqviora.Api.Features.ProjectWorkflow;
+using Reqviora.Api.Features.Authentication;
 using Reqviora.Application.Common.Interfaces;
 using Reqviora.Application.Features.AIOrchestration;
 using Reqviora.Application.Features.DocumentIntelligence;
@@ -21,7 +22,8 @@ namespace Reqviora.Api.Controllers;
 public sealed class InputIntelligenceController(
     ReqvioraDbContext db,
     IOptions<AiOptions> options,
-    ILogger<InputIntelligenceController> logger) : ControllerBase
+    ILogger<InputIntelligenceController> logger,
+    IConfiguration config) : ControllerBase
 {
     public sealed record ExtractRequirementsRequest(
         string LanguageCode,
@@ -87,7 +89,12 @@ public sealed class InputIntelligenceController(
             evidence = body.Evidence
         }, new JsonSerializerOptions(JsonSerializerDefaults.Web)) };
         AiContractValidator.Validate(request);
+        if (!await ExternalAiConsent.HasCurrentAsync(db, config, userId, cancellationToken))
+            return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
         var response = await provider.ExecuteAsync(request, cancellationToken);
+        await ProjectApiAccess.RequireWriteAsync(db, projectId, userId, cancellationToken);
+        if (!await ExternalAiConsent.HasCurrentAsync(db, config, userId, cancellationToken))
+            return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
         if (response.Status != AiRunStatus.Completed)
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { response.ErrorCode });
         RequirementExtractionPayload payload;
@@ -128,6 +135,8 @@ public sealed class InputIntelligenceController(
         InputStudioContractValidator.Validate(request);
         if (!options.Value.Enabled)
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "AI provider approval is pending.");
+        if (!await ExternalAiConsent.HasCurrentAsync(db, config, userId, cancellationToken))
+            return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
         string storagePath;
         try
         {
@@ -145,8 +154,21 @@ public sealed class InputIntelligenceController(
 
         try
         {
-            await using var stream = await storage.OpenReadAsync(storagePath, cancellationToken);
-            var draft = await transcriber.TranscribeAsync(request, stream, cancellationToken);
+            await ProjectApiAccess.RequireWriteAsync(db, projectId, userId, cancellationToken);
+            if (!await ExternalAiConsent.HasCurrentAsync(db, config, userId, cancellationToken))
+            {
+                await TryDeleteAsync(storage, storagePath);
+                return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
+            }
+            TranscriptDraft draft;
+            await using (var stream = await storage.OpenReadAsync(storagePath, cancellationToken))
+                draft = await transcriber.TranscribeAsync(request, stream, cancellationToken);
+            await ProjectApiAccess.RequireWriteAsync(db, projectId, userId, cancellationToken);
+            if (!await ExternalAiConsent.HasCurrentAsync(db, config, userId, cancellationToken))
+            {
+                await TryDeleteAsync(storage, storagePath);
+                return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
+            }
             VoiceTranscriptionContractValidator.Validate(draft);
             if (draft.AudioFileId != request.AudioFileId ||
                 !string.Equals(draft.LanguageCode, request.LanguageCode, StringComparison.Ordinal))

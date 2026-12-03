@@ -1,4 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -13,6 +17,11 @@ namespace Reqviora.Infrastructure.Tests;
 public sealed class AiJobPersistenceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 25, 9, 0, 0, TimeSpan.Zero);
+    private const string PolicyText = "Synthetic external AI consent fixture.";
+    private static readonly string PolicyTarget = JsonSerializer.Serialize(new[]
+    {
+        "external-ai", "fixture-v1", Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(PolicyText)))
+    });
 
     [Fact]
     public async Task Enqueue_is_durable_idempotent_and_project_scoped()
@@ -272,6 +281,52 @@ public sealed class AiJobPersistenceTests
         Assert.Null(stored.Result);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Withdrawn_policy_cancels_job_without_persisting_provider_result(bool withdrawDuringCall)
+    {
+        await using var database = await PersistenceDatabase.CreateAsync("sqlite");
+        await using var db = database.Open();
+        var (owner, project) = await SeedProjectAsync(db);
+        var job = NewJob(owner.Id, project.Id, "consent-withdrawal");
+        db.AiJobs.Add(job);
+        await db.SaveChangesAsync();
+
+        async Task WithdrawAsync()
+        {
+            await using var scope = database.Open();
+            scope.AccountActionTokens.Add(PolicyDecision(owner.Id, false));
+            await scope.SaveChangesAsync();
+        }
+
+        var calls = 0;
+        if (!withdrawDuringCall) await WithdrawAsync();
+        var ai = new CallbackAiService(async () =>
+        {
+            calls++;
+            await WithdrawAsync();
+        });
+        await using (var provider = Provider(database, ai))
+            Assert.True(await Worker(provider, Now).ProcessOneAsync(default));
+
+        Assert.Equal(withdrawDuringCall ? 1 : 0, calls);
+        var stored = await db.AiJobs.AsNoTracking().SingleAsync(item => item.Id == job.Id);
+        Assert.Equal(AiJobState.Cancelled, stored.State);
+        Assert.Null(stored.Result);
+    }
+
+    private static AccountActionToken PolicyDecision(Guid ownerId, bool accepted) => new()
+    {
+        UserId = ownerId,
+        Purpose = accepted ? AccountActionPurpose.PolicyAcceptance : AccountActionPurpose.ConsentWithdrawal,
+        TargetValue = PolicyTarget,
+        TokenHash = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)),
+        CreatedAt = accepted ? Now.AddMinutes(-1) : Now,
+        ConsumedAt = accepted ? Now.AddMinutes(-1) : Now,
+        ExpiresAt = accepted ? Now.AddMinutes(-1) : Now
+    };
+
     private static PersistentAiJobService Service(ReqvioraDbContext db, DateTimeOffset now) => new(
         new AiJobRepository(db),
         db,
@@ -283,6 +338,13 @@ public sealed class AiJobPersistenceTests
     {
         var services = new ServiceCollection();
         services.AddScoped(_ => database.Open());
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["Policies:external-ai:Published"] = "true",
+                ["Policies:external-ai:Version"] = "fixture-v1",
+                ["Policies:external-ai:Text"] = PolicyText
+            }).Build());
         services.AddScoped<IAiJobRepository, AiJobRepository>();
         services.AddSingleton(ai);
         return services.BuildServiceProvider();
@@ -321,7 +383,7 @@ public sealed class AiJobPersistenceTests
             PasswordHash = "not-used"
         };
         var project = new Project { OwnerId = owner.Id, Name = "AI project", PrimaryPlatform = "web" };
-        db.AddRange(owner, project);
+        db.AddRange(owner, project, PolicyDecision(owner.Id, true));
         await db.SaveChangesAsync();
         return (owner, project);
     }
