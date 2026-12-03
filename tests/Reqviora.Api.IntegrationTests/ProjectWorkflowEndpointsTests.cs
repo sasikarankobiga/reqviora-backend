@@ -55,7 +55,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.NotNull(paths["/api/projects/{projectId}/builder/steps/theme-brand"]!["put"]!["responses"]!["409"]);
         Assert.NotNull(paths["/api/projects/{projectId}/stitch/generate"]!["post"]);
         Assert.NotNull(paths["/api/projects/{projectId}/stitch/designs/generate"]!["post"]);
-        Assert.NotNull(document["components"]!["schemas"]!["GenerateRequest"]!["properties"]!["confirmExternalProcessing"]);
+        Assert.NotNull(document["components"]?["schemas"]?["GenerateStitchCandidateRequest"]?["properties"]?["confirmExternalProcessing"]);
         Assert.NotNull(document["components"]!["schemas"]!["StitchDesignGenerateRequest"]!["properties"]!["consentGranted"]);
     }
 
