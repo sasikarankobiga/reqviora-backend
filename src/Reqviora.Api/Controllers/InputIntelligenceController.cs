@@ -135,6 +135,8 @@ public sealed class InputIntelligenceController(
         InputStudioContractValidator.Validate(request);
         if (!options.Value.Enabled)
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "AI provider approval is pending.");
+        if (!await ExternalAiConsent.HasCurrentAsync(db, config, userId, cancellationToken))
+            return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
         string storagePath;
         try
         {
@@ -152,8 +154,21 @@ public sealed class InputIntelligenceController(
 
         try
         {
-            await using var stream = await storage.OpenReadAsync(storagePath, cancellationToken);
-            var draft = await transcriber.TranscribeAsync(request, stream, cancellationToken);
+            await ProjectApiAccess.RequireWriteAsync(db, projectId, userId, cancellationToken);
+            if (!await ExternalAiConsent.HasCurrentAsync(db, config, userId, cancellationToken))
+            {
+                await TryDeleteAsync(storage, storagePath);
+                return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
+            }
+            TranscriptDraft draft;
+            await using (var stream = await storage.OpenReadAsync(storagePath, cancellationToken))
+                draft = await transcriber.TranscribeAsync(request, stream, cancellationToken);
+            await ProjectApiAccess.RequireWriteAsync(db, projectId, userId, cancellationToken);
+            if (!await ExternalAiConsent.HasCurrentAsync(db, config, userId, cancellationToken))
+            {
+                await TryDeleteAsync(storage, storagePath);
+                return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
+            }
             VoiceTranscriptionContractValidator.Validate(draft);
             if (draft.AudioFileId != request.AudioFileId ||
                 !string.Equals(draft.LanguageCode, request.LanguageCode, StringComparison.Ordinal))

@@ -330,6 +330,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         using var factory = new WorkflowApiFactory(enableAiForTest: true);
         using var owner = CreateClient(factory.Owner, factory);
         using var outsider = CreateClient(factory.OtherUser, factory);
+        await DecideExternalAiPolicyAsync(owner, true);
         using var form = VoiceForm(consent: true);
         var root = $"/api/projects/{factory.Project.Id}/input-intelligence/voice/transcripts";
 
@@ -374,11 +375,37 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Voice_requires_current_policy_and_removes_audio_after_withdrawal_during_provider_call()
+    {
+        using var factory = new WorkflowApiFactory(enableAiForTest: true);
+        using var owner = CreateClient(factory.Owner, factory);
+        var route = $"/api/projects/{factory.Project.Id}/input-intelligence/voice/transcribe";
+
+        using var missingForm = VoiceForm(consent: true);
+        using var missing = await owner.PostAsync(route, missingForm);
+        Assert.Equal(HttpStatusCode.Forbidden, missing.StatusCode);
+        Assert.Equal(0, factory.Storage.Saves);
+        Assert.Equal(0, factory.Voice.Calls);
+
+        await DecideExternalAiPolicyAsync(owner, true);
+        factory.Voice.BeforeReturn = () => DecideExternalAiPolicyAsync(owner, false);
+        using var form = VoiceForm(consent: true);
+        using var withdrawn = await owner.PostAsync(route, form);
+        Assert.Equal(HttpStatusCode.Forbidden, withdrawn.StatusCode);
+        Assert.Equal(1, factory.Voice.Calls);
+        Assert.Equal(1, factory.Storage.Saves);
+        Assert.Equal(1, factory.Storage.Deletes);
+        using var scope = factory.Services.CreateScope();
+        Assert.Empty(scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>().VoiceTranscripts);
+    }
+
+    [Fact]
     public async Task Failed_voice_provider_removes_uncommitted_private_audio()
     {
         using var factory = new WorkflowApiFactory(enableAiForTest: true);
         factory.Voice.FailNext = true;
         using var owner = CreateClient(factory.Owner, factory);
+        await DecideExternalAiPolicyAsync(owner, true);
         using var form = VoiceForm(consent: true);
 
         using var response = await owner.PostAsync(
@@ -396,6 +423,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         using var factory = new WorkflowApiFactory(enableAiForTest: true);
         factory.Voice.MismatchSourceNext = true;
         using var owner = CreateClient(factory.Owner, factory);
+        await DecideExternalAiPolicyAsync(owner, true);
         using var form = VoiceForm(consent: true);
 
         using var response = await owner.PostAsync(
@@ -1630,23 +1658,28 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         {
             public bool FailNext { get; set; }
             public bool MismatchSourceNext { get; set; }
+            public int Calls { get; private set; }
+            public Func<Task>? BeforeReturn { get; set; }
 
-            public Task<TranscriptDraft> TranscribeAsync(
+            public async Task<TranscriptDraft> TranscribeAsync(
                 Reqviora.Application.Features.Documents.VoiceInputRequest request,
                 Stream audioContent,
                 CancellationToken cancellationToken = default)
             {
+                Calls++;
                 if (FailNext)
                 {
                     FailNext = false;
                     throw new InvalidDataException("Simulated provider failure.");
                 }
+                if (BeforeReturn is not null)
+                    await BeforeReturn();
                 const string text = "வணக்கம். User needs secure login.";
                 var audioFileId = MismatchSourceNext ? Guid.NewGuid() : request.AudioFileId;
                 MismatchSourceNext = false;
-                return Task.FromResult(new TranscriptDraft(
+                return new TranscriptDraft(
                     Guid.NewGuid(), audioFileId, request.LanguageCode, text, text, 1,
-                    [new TranscriptSegment(0, 5000, text)]));
+                    [new TranscriptSegment(0, 5000, text)]);
             }
         }
 
