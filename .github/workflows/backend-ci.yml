@@ -121,6 +121,12 @@ jobs:
           SQLSERVER_SERVICE_ID: ${{ job.services.sqlserver.id }}
         run: bash .github/scripts/sqlserver-backup-restore-drill.sh "$SQLSERVER_SERVICE_ID"
 
+      - name: Verify healthy PostgreSQL backend over HTTPS
+        shell: bash
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
+        run: bash .github/scripts/https-release-acceptance.sh "$POSTGRES_SERVICE_ID"
+
       - name: Run contract suites
         shell: bash
         run: |

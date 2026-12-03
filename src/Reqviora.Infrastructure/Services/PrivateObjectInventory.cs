@@ -7,10 +7,13 @@ namespace Reqviora.Infrastructure.Services;
 
 public sealed record InventoryObject(string Key, DateTimeOffset ModifiedAt, string Version);
 public sealed record PrivateInventoryPage(string Scope, InventoryObject[] Objects, int Ignored, bool Truncated);
+public sealed record PrivateInventoryBatch(InventoryObject[] Objects, int Ignored, string? Continuation);
 
 public interface IPrivateObjectInventory
 {
+    string InventoryScope { get; }
     Task<PrivateInventoryPage> ListAsync(DateOnly day, CancellationToken ct);
+    Task<PrivateInventoryBatch> ListPageAsync(DateOnly day, int limit, string? continuation, CancellationToken ct);
 }
 
 internal static partial class StorageInventoryRules

@@ -2448,6 +2448,54 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.ToTable("ScreenActions");
                 });
 
+            modelBuilder.Entity("Reqviora.Domain.Entities.StorageOrphanEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("FirstObservedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ObjectId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<long>("OccurredUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("PreviousFirstObservedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("PreviousVersion")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<bool?>("PreviouslyProtected")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("Protected")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObjectId", "OccurredUnix");
+
+                    b.ToTable("StorageOrphanEvents");
+                });
+
             modelBuilder.Entity("Reqviora.Domain.Entities.StorageOrphanObservation", b =>
                 {
                     b.Property<string>("ObjectId")
@@ -3559,6 +3607,15 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("DraftVersionId", "ScreenId")
                         .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.StorageOrphanEvent", b =>
+                {
+                    b.HasOne("Reqviora.Domain.Entities.StorageOrphanObservation", null)
+                        .WithMany()
+                        .HasForeignKey("ObjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

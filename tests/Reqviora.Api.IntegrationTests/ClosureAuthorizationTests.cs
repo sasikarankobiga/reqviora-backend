@@ -37,11 +37,19 @@ public sealed partial class AccountSecurityEndpointsTests
         var body = new { day = "2026-10-01" };
         using var noLogin = await anonymous.GetAsync(billing);
         using var noPrivilege = await owner.PostAsJsonAsync(storage, body);
+        using var noPagePrivilege = await owner.PostAsJsonAsync(storage + "/page", body);
+        using var noHistoryPrivilege = await owner.GetAsync("/api/admin/storage/orphans/history/" + new string('0', 64));
         using var billingList = await admin.GetAsync(billing);
         using var inspection = await admin.PostAsJsonAsync(storage, body);
+        using var page = await admin.PostAsJsonAsync(storage + "/page", body);
+        using var invalidCursor = await admin.PostAsJsonAsync(storage + "/page", new { day = "2026-10-01", cursor = "tampered" });
         Assert.Equal(HttpStatusCode.Unauthorized, noLogin.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, noPrivilege.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, noPagePrivilege.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, noHistoryPrivilege.StatusCode);
         Assert.Equal(HttpStatusCode.OK, billingList.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCursor.StatusCode);
         var report = (await inspection.Content.ReadFromJsonAsync<StorageInspectionReport>())!;
         Assert.False(report.DeletionEnabled);
         Assert.False(report.QuarantineRecorded);
@@ -49,7 +57,10 @@ public sealed partial class AccountSecurityEndpointsTests
 
     private sealed class EmptyInventory : IPrivateObjectInventory
     {
+        public string InventoryScope => new string('F', 64);
         public Task<PrivateInventoryPage> ListAsync(DateOnly day, CancellationToken ct) =>
-            Task.FromResult(new PrivateInventoryPage(new string('F', 64), [], 0, false));
+            Task.FromResult(new PrivateInventoryPage(InventoryScope, [], 0, false));
+        public Task<PrivateInventoryBatch> ListPageAsync(DateOnly day, int limit, string? continuation, CancellationToken ct) =>
+            Task.FromResult(new PrivateInventoryBatch([], 0, null));
     }
 }

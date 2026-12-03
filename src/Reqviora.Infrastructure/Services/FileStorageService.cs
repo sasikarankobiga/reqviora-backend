@@ -9,6 +9,15 @@ public sealed class FileStorageService(
     IFileThreatScanner threatScanner,
     ILogger<FileStorageService> logger) : IFileStorageService, IPrivateObjectInventory
 {
+    public string InventoryScope
+    {
+        get
+        {
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Value.RootPath));
+            return StorageInventoryRules.Hash("local\n" + (OperatingSystem.IsWindows() ? root.ToUpperInvariant() : root));
+        }
+    }
+
     public async Task<string> SaveAsync(Stream content, string fileName, CancellationToken cancellationToken = default)
     {
         var value = options.Value;
@@ -83,17 +92,10 @@ public sealed class FileStorageService(
 
     public Task<PrivateInventoryPage> ListAsync(DateOnly day, CancellationToken ct)
     {
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Value.RootPath));
-        var scope = StorageInventoryRules.Hash("local\n" + (OperatingSystem.IsWindows() ? root.ToUpperInvariant() : root));
+        var scope = InventoryScope;
         var prefix = StorageInventoryRules.Prefix(day);
-        var directory = new DirectoryInfo(root);
-        foreach (var segment in prefix.Split('/'))
-        {
-            ct.ThrowIfCancellationRequested();
-            if (!CheckInventoryDirectory(directory)) return Task.FromResult(new PrivateInventoryPage(scope, [], 0, false));
-            directory = new DirectoryInfo(Path.Combine(directory.FullName, segment));
-        }
-        if (!CheckInventoryDirectory(directory)) return Task.FromResult(new PrivateInventoryPage(scope, [], 0, false));
+        var directory = InventoryDirectory(prefix, ct);
+        if (directory is null) return Task.FromResult(new PrivateInventoryPage(scope, [], 0, false));
 
         var objects = new List<InventoryObject>();
         var ignored = 0;
@@ -108,10 +110,63 @@ public sealed class FileStorageService(
                 ignored++;
                 continue;
             }
-            var changed = file.LastWriteTimeUtc > file.CreationTimeUtc ? file.LastWriteTimeUtc : file.CreationTimeUtc;
-            objects.Add(new(prefix + "/" + file.Name, changed, $"{changed.Ticks}:{file.Length}"));
+            objects.Add(Describe(file, prefix));
         }
         return Task.FromResult(new PrivateInventoryPage(scope, objects.ToArray(), ignored, false));
+    }
+
+    public Task<PrivateInventoryBatch> ListPageAsync(DateOnly day, int limit, string? continuation, CancellationToken ct)
+    {
+        if (continuation is not null && !StorageInventoryRules.ManagedFileName().IsMatch(continuation))
+            throw new ArgumentException("Invalid local storage continuation.");
+        var prefix = StorageInventoryRules.Prefix(day);
+        var directory = InventoryDirectory(prefix, ct);
+        if (directory is null) return Task.FromResult(new PrivateInventoryBatch([], 0, null));
+
+        // Directory iteration order varies by filesystem. Retain only the least limit+1
+        // managed names after the cursor, in ordinal order.
+        var next = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var entry in directory.EnumerateFileSystemInfos())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (entry is not FileInfo || (entry.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                !StorageInventoryRules.ManagedFileName().IsMatch(entry.Name) ||
+                StringComparer.Ordinal.Compare(entry.Name, continuation) <= 0)
+                continue;
+            next.Add(entry.Name);
+            if (next.Count > limit + 1) next.Remove(next.Max!);
+        }
+        var names = next.Take(limit).ToArray();
+        var objects = new List<InventoryObject>();
+        foreach (var name in names)
+        {
+            ct.ThrowIfCancellationRequested();
+            var file = new FileInfo(Path.Combine(directory.FullName, name));
+            if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            objects.Add(Describe(file, prefix));
+        }
+        return Task.FromResult(new PrivateInventoryBatch(objects.ToArray(), names.Length - objects.Count,
+            next.Count > limit ? names[^1] : null));
+    }
+
+    private DirectoryInfo? InventoryDirectory(string prefix, CancellationToken ct)
+    {
+        var directory = new DirectoryInfo(Path.GetFullPath(options.Value.RootPath));
+        foreach (var segment in prefix.Split('/'))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!CheckInventoryDirectory(directory)) return null;
+            directory = new DirectoryInfo(Path.Combine(directory.FullName, segment));
+        }
+        return CheckInventoryDirectory(directory) ? directory : null;
+    }
+
+    private static InventoryObject Describe(FileInfo file, string prefix)
+    {
+        var created = file.CreationTimeUtc;
+        var modified = file.LastWriteTimeUtc;
+        var changed = modified > created ? modified : created;
+        return new(prefix + "/" + file.Name, changed, $"{changed.Ticks}:{file.Length}");
     }
 
     private static bool CheckInventoryDirectory(DirectoryInfo directory)
