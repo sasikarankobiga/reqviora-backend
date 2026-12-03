@@ -412,10 +412,26 @@ public sealed class AccountSecurityEndpointsTests
         Assert.Contains("httponly", refresh, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("secure", refresh, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("samesite=lax", refresh, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("httponly", csrf, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", csrf, StringComparison.OrdinalIgnoreCase);
         var refreshPair = refresh.Split(';', 2)[0];
         var csrfPair = csrf.Split(';', 2)[0];
         var csrfValue = csrfPair.Split('=', 2)[1];
+        using var loginBody = JsonDocument.Parse(loginJson);
+        Assert.Equal(csrfValue, loginBody.RootElement.GetProperty("csrfToken").GetString());
+
+        using var anonymous = factory.CreateClient();
+        using var noCookies = await anonymous.GetAsync("/api/auth/browser/csrf");
+        Assert.Equal(HttpStatusCode.Unauthorized, noCookies.StatusCode);
+        using var restoreRequest = new HttpRequestMessage(HttpMethod.Get, "/api/auth/browser/csrf");
+        restoreRequest.Headers.Add("Origin", "https://app.example.test");
+        restoreRequest.Headers.Add("Cookie", refreshPair + "; " + csrfPair);
+        using var restored = await client.SendAsync(restoreRequest);
+        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
+        Assert.Equal("https://app.example.test",
+            Assert.Single(restored.Headers.GetValues("Access-Control-Allow-Origin")));
+        Assert.True(restored.Headers.CacheControl?.NoStore);
+        using var restoredBody = JsonDocument.Parse(await restored.Content.ReadAsStringAsync());
+        Assert.Equal(csrfValue, restoredBody.RootElement.GetProperty("csrfToken").GetString());
 
         using var missingCsrf = new HttpRequestMessage(HttpMethod.Post, "/api/auth/browser/refresh");
         missingCsrf.Headers.Add("Cookie", refreshPair + "; " + csrfPair);
@@ -435,6 +451,7 @@ public sealed class AccountSecurityEndpointsTests
         var rotatedCsrf = Assert.Single(rotated,
             value => value.StartsWith("__Host-reqviora.csrf=", StringComparison.Ordinal)).Split(';', 2)[0];
         var rotatedCsrfValue = rotatedCsrf.Split('=', 2)[1];
+        Assert.NotEqual(csrfValue, rotatedCsrfValue);
 
         using var logoutRequest = new HttpRequestMessage(HttpMethod.Post, "/api/auth/browser/logout");
         logoutRequest.Headers.Add("Cookie", rotatedRefresh + "; " + rotatedCsrf);

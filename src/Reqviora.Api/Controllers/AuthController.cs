@@ -66,8 +66,7 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
         if (!result.Succeeded)
             return Problem(title: result.Error, statusCode: StatusCodes.Status401Unauthorized);
 
-        SetBrowserCookies(result.Value!);
-        return Ok(ToBrowserResponse(result.Value!));
+        return Ok(SetBrowserCookies(result.Value!));
     }
 
     [AllowAnonymous]
@@ -85,8 +84,20 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
             return Unauthorized();
         }
 
-        SetBrowserCookies(result.Value!);
-        return Ok(ToBrowserResponse(result.Value!));
+        return Ok(SetBrowserCookies(result.Value!));
+    }
+
+    [AllowAnonymous]
+    [HttpGet("browser/csrf")]
+    [ProducesResponseType<BrowserCsrfResponseDto>(StatusCodes.Status200OK)]
+    public IActionResult BrowserCsrf()
+    {
+        if (!Request.Cookies.TryGetValue(RefreshCookie, out var refreshToken) ||
+            string.IsNullOrWhiteSpace(refreshToken) ||
+            !Request.Cookies.TryGetValue(CsrfCookie, out var csrf) || !IsCsrfToken(csrf))
+            return Unauthorized();
+
+        return Ok(new BrowserCsrfResponseDto(csrf));
     }
 
     [AllowAnonymous]
@@ -129,31 +140,38 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
             : request.DeviceId
     };
 
-    private void SetBrowserCookies(AuthResponseDto response)
+    private BrowserAuthResponseDto SetBrowserCookies(AuthResponseDto response)
     {
         var csrf = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        Response.Cookies.Append(RefreshCookie, response.RefreshToken, CookieOptions(response.RefreshTokenExpiresAt, true));
-        Response.Cookies.Append(CsrfCookie, csrf, CookieOptions(response.RefreshTokenExpiresAt, false));
+        var options = BrowserCookieOptions(response.RefreshTokenExpiresAt);
+        Response.Cookies.Append(RefreshCookie, response.RefreshToken, options);
+        Response.Cookies.Append(CsrfCookie, csrf, options);
+        return new BrowserAuthResponseDto(response.UserId, response.Email, response.DisplayName,
+            response.AccessToken, response.AccessTokenExpiresAt, csrf, response.TokenType);
     }
 
     private bool HasValidCsrf()
     {
         if (!Request.Cookies.TryGetValue(CsrfCookie, out var cookie) ||
-            !Request.Headers.TryGetValue(CsrfHeader, out var header)) return false;
+            !IsCsrfToken(cookie) || !Request.Headers.TryGetValue(CsrfHeader, out var header) ||
+            header.Count != 1 || header[0] is not { } supplied || !IsCsrfToken(supplied)) return false;
         var cookieHash = SHA256.HashData(Encoding.UTF8.GetBytes(cookie));
-        var headerHash = SHA256.HashData(Encoding.UTF8.GetBytes(header.ToString()));
+        var headerHash = SHA256.HashData(Encoding.UTF8.GetBytes(supplied));
         return CryptographicOperations.FixedTimeEquals(cookieHash, headerHash);
     }
 
+    private static bool IsCsrfToken(string value) => value.Length == 64 && value.All(char.IsAsciiHexDigitLower);
+
     private void ClearBrowserCookies()
     {
-        Response.Cookies.Delete(RefreshCookie, CookieOptions(DateTimeOffset.UnixEpoch, true));
-        Response.Cookies.Delete(CsrfCookie, CookieOptions(DateTimeOffset.UnixEpoch, false));
+        var options = BrowserCookieOptions(DateTimeOffset.UnixEpoch);
+        Response.Cookies.Delete(RefreshCookie, options);
+        Response.Cookies.Delete(CsrfCookie, options);
     }
 
-    private static CookieOptions CookieOptions(DateTimeOffset expires, bool httpOnly) => new()
+    private static CookieOptions BrowserCookieOptions(DateTimeOffset expires) => new()
     {
-        HttpOnly = httpOnly,
+        HttpOnly = true,
         Secure = true,
         SameSite = SameSiteMode.Lax,
         Path = "/",
@@ -161,9 +179,6 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
         IsEssential = true
     };
 
-    private static BrowserAuthResponseDto ToBrowserResponse(AuthResponseDto response) => new(
-        response.UserId, response.Email, response.DisplayName, response.AccessToken,
-        response.AccessTokenExpiresAt, response.TokenType);
 }
 
 public sealed record BrowserAuthResponseDto(
@@ -172,4 +187,7 @@ public sealed record BrowserAuthResponseDto(
     string DisplayName,
     string AccessToken,
     DateTimeOffset AccessTokenExpiresAt,
+    string CsrfToken,
     string TokenType);
+
+public sealed record BrowserCsrfResponseDto(string CsrfToken);

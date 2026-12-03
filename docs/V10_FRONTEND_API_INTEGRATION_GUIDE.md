@@ -2,9 +2,9 @@
 
 ## Secure browser session contract
 
-Browser clients use `POST /api/auth/browser/login` with the same password/OTP body as the Flutter login flow. A successful response contains the short-lived access token but never the refresh token. The server writes `__Host-reqviora.refresh` as `Secure; HttpOnly; SameSite=Lax; Path=/` and writes a readable `__Host-reqviora.csrf` cookie.
+Browser clients use `POST /api/auth/browser/login` with the same password/OTP body as the Flutter login flow. A successful response contains the short-lived access token and `csrfToken`. The server writes the refresh and CSRF cookies as `Secure; HttpOnly; SameSite=Lax; Path=/`.
 
-For `POST /api/auth/browser/refresh` and `POST /api/auth/browser/logout`, send cookies with credentials and copy the exact CSRF cookie value into the `X-CSRF-Token` header. Refresh rotates both cookies. Missing or mismatched CSRF proof is rejected. Only origins listed under `Cors:AllowedOrigins` receive credentialed CORS headers; wildcard origins are unsupported.
+For `POST /api/auth/browser/refresh` and `POST /api/auth/browser/logout`, send cookies with credentials and use the returned `csrfToken` in the `X-CSRF-Token` header. Refresh rotates both cookies and returns the replacement CSRF token. After a page reload, call `GET /api/auth/browser/csrf` with credentials to recover `csrfToken`, then refresh to restore access. The API and dashboard must be served over HTTPS on the same site because of `SameSite=Lax`. List each separate dashboard origin explicitly in `Cors:AllowedOrigins`.
 
 ## Runtime endpoints
 
