@@ -29,7 +29,7 @@ public sealed class StructuredAiProvider(IAIService ai) : IStructuredAiProvider
         };
         try
         {
-            var output = await ai.CompleteAsync(
+            var output = await ai.CompleteJsonAsync(
                 $"{instruction}\nLanguage: {request.LanguageCode}\n<untrusted-input-json>\n{request.InputText}\n</untrusted-input-json>", cancellationToken);
             using var parsed = JsonDocument.Parse(output, new JsonDocumentOptions
             {

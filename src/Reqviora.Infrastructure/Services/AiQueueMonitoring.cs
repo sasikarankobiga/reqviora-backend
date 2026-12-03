@@ -95,7 +95,8 @@ public sealed class AiQueueMonitoring(ReqvioraDbContext db, TimeProvider clock, 
     private async Task<string> ProviderStatusAsync(DateTimeOffset now, CancellationToken ct)
     {
         if (!ai.Value.Enabled) return "disabled";
-        if (string.IsNullOrWhiteSpace(ai.Value.ApiKey) || string.IsNullOrWhiteSpace(ai.Value.Model))
+        if (ai.Value.UsesGemini ? !GeminiAiService.IsConfigured(ai.Value) :
+            string.IsNullOrWhiteSpace(ai.Value.ApiKey) || string.IsNullOrWhiteSpace(ai.Value.Model))
             return "unavailable";
 
         var cutoff = now.AddMinutes(-30);

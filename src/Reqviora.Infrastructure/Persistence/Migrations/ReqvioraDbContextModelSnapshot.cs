@@ -68,6 +68,12 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int>("AttemptCount")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<DateTimeOffset?>("ConsumedAt")
                         .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
@@ -82,8 +88,8 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer");
 
                     b.Property<string>("TargetValue")
-                        .HasMaxLength(320)
-                        .HasColumnType("character varying(320)");
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<string>("TokenHash")
                         .IsRequired()

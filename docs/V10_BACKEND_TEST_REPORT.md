@@ -13,3 +13,13 @@ This is a record of observed CI evidence, not a declaration that all changes are
 The failed run at fd85a69 reported 31 application tests passed, 145 infrastructure tests passed and 1 failed, and 203 API integration tests passed. The later successful migration run demonstrates the failure did not reproduce on that run; it does not establish that the concurrent billing issue is permanently resolved.
 
 Check the current branch Actions runs for final evidence. No live provider requests, shared database migrations or local Flutter end-to-end tests were performed as part of the remote changes. Do not report a passing test count for a pending run.
+
+## Local verification on 2026-12-03
+
+- `dotnet restore Reqviora.sln`: passed.
+- Debug and Release builds: passed with zero warnings and zero errors.
+- Final xUnit suite: 382 passed, 0 failed, 4 skipped. The skips require configured disposable native databases.
+- Six contract executables: 236 passed, 0 failed.
+- Mandatory email OTP and secure-browser regressions include concurrent single-use consumption, five-attempt lockout, resend/expiry behavior, delivery-failure invalidation, HttpOnly refresh rotation, CSRF and exact-origin credentialed CORS.
+- OpenAPI 3.0.4 generated successfully with 161 paths; `/health/live` returned 200 and `/health/ready` correctly returned 503 while the deliberately unavailable database was configured.
+- Live SMTP, Gemini, transcription/OCR, private object storage and PayHere calls were not executed because credentials and approved infrastructure were not available.
