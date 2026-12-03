@@ -260,6 +260,33 @@ public sealed class AccountSecurityEndpointsTests
     }
 
     [Fact]
+    public async Task Dedicated_email_challenge_returns_metadata_and_verifies_bound_id_once()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = factory.CreateClient();
+        var credentials = new { email = factory.User.Email, password = "Initial-Password-123!", deviceId = "dedicated-otp" };
+        using var denied = await client.PostAsJsonAsync("/api/auth/login/challenge",
+            new { credentials.email, password = "Wrong-password-123!", credentials.deviceId });
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var start = await client.PostAsJsonAsync("/api/auth/login/challenge", credentials);
+        Assert.Equal(HttpStatusCode.Accepted, start.StatusCode);
+        using var body = JsonDocument.Parse(await start.Content.ReadAsStringAsync());
+        Assert.Equal("email_otp_required", body.RootElement.GetProperty("code").GetString());
+        var challengeId = body.RootElement.GetProperty("challengeId").GetGuid();
+        Assert.Equal(5, body.RootElement.GetProperty("attemptsRemaining").GetInt32());
+        var otp = factory.Email.LastBody();
+        using var incorrect = await client.PostAsJsonAsync("/api/auth/login/challenge/verify",
+            new { credentials.email, credentials.password, credentials.deviceId, otpCode = otp, challengeId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.Unauthorized, incorrect.StatusCode);
+        var verification = new { credentials.email, credentials.password, credentials.deviceId, otpCode = otp, challengeId };
+        using var verified = await client.PostAsJsonAsync("/api/auth/login/challenge/verify", verification);
+        Assert.Equal(HttpStatusCode.OK, verified.StatusCode);
+        using var replay = await client.PostAsJsonAsync("/api/auth/login/challenge/verify", verification);
+        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
+    }
+
+    [Fact]
     public async Task Every_ordinary_login_uses_a_single_use_email_code()
     {
         using var factory = new AccountApiFactory();

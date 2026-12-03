@@ -43,7 +43,10 @@ public sealed class AuthService(
             return Result<AuthResponseDto>.Failure("Email verification required.");
 
         var otpRequired = await loginSecurity.RequiresOtpAsync(user, ipAddress, deviceId, cancellationToken);
-        if (otpRequired && !await loginSecurity.VerifyLoginOtpAsync(user, ipAddress, deviceId, request.OtpCode, cancellationToken))
+        if (otpRequired && !(request.ChallengeId is Guid challengeId
+                ? !string.IsNullOrWhiteSpace(request.OtpCode) &&
+                    await loginSecurity.VerifyChallengeAsync(user, ipAddress, deviceId, request.OtpCode, challengeId, cancellationToken)
+                : await loginSecurity.VerifyLoginOtpAsync(user, ipAddress, deviceId, request.OtpCode, cancellationToken)))
         {
             await loginSecurity.RecordAsync(user, user.NormalizedEmail, ipAddress, deviceId, false, true, cancellationToken);
             return Result<AuthResponseDto>.Failure("One-time password required.");

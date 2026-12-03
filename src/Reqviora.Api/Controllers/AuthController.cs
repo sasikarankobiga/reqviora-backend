@@ -57,6 +57,54 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
     }
 
     [AllowAnonymous]
+    [HttpPost("login/challenge")]
+    public async Task<IActionResult> StartLoginChallenge(LoginRequestDto request,
+        [FromServices] ILoginSecurityService security, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(request.OtpCode) || request.ChallengeId.HasValue)
+            return BadRequest(new { code = "challenge_request_invalid" });
+        request = WithRequestContext(request);
+        var result = await authService.LoginAsync(request, ct);
+        if (result.Succeeded || result.Error != "One-time password required.")
+            return Unauthorized(new { code = "login_challenge_unavailable" });
+
+        // Password verification already succeeded. Never expose challenge
+        // metadata for unknown accounts or incorrect credentials.
+        var normalized = request.Email.Trim().ToUpperInvariant();
+        var user = await db.Users.SingleOrDefaultAsync(x => x.NormalizedEmail == normalized, ct);
+        if (user is null) return Unauthorized(new { code = "login_challenge_unavailable" });
+        if (await security.IsAdminAsync(user, ct))
+            return Accepted(new { code = "admin_mfa_required" });
+        var challenge = await security.ReadChallengeAsync(user, request.IpAddress ?? "unknown",
+            request.DeviceId ?? "unknown", ct);
+        return challenge is null
+            ? StatusCode(503, new { code = "login_challenge_unavailable" })
+            : Accepted(new { code = "email_otp_required", challenge.ChallengeId, challenge.ExpiresAt,
+                challenge.ResendAvailableAt, challenge.AttemptsRemaining });
+    }
+
+    [AllowAnonymous]
+    [HttpPost("login/challenge/verify")]
+    public async Task<IActionResult> VerifyLoginChallenge(LoginRequestDto request, CancellationToken ct)
+    {
+        if (request.ChallengeId is not Guid id || id == Guid.Empty || string.IsNullOrWhiteSpace(request.OtpCode))
+            return BadRequest(new { code = "challenge_request_invalid" });
+        var result = await authService.LoginAsync(WithRequestContext(request), ct);
+        return result.Succeeded ? Ok(result.Value) : Unauthorized(new { code = "login_challenge_invalid" });
+    }
+
+    [AllowAnonymous]
+    [HttpPost("browser/login/challenge/verify")]
+    public async Task<IActionResult> VerifyBrowserLoginChallenge(LoginRequestDto request, CancellationToken ct)
+    {
+        if (request.ChallengeId is not Guid id || id == Guid.Empty || string.IsNullOrWhiteSpace(request.OtpCode))
+            return BadRequest(new { code = "challenge_request_invalid" });
+        var result = await authService.LoginAsync(WithRequestContext(request), ct);
+        return result.Succeeded ? Ok(SetBrowserCookies(result.Value!)) :
+            Unauthorized(new { code = "login_challenge_invalid" });
+    }
+
+    [AllowAnonymous]
     [HttpPost("browser/login")]
     [ProducesResponseType<BrowserAuthResponseDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> BrowserLogin(LoginRequestDto request, CancellationToken cancellationToken)

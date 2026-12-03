@@ -7,4 +7,5 @@ public sealed record LoginRequestDto(
     [Required, StringLength(128)] string Password,
     [StringLength(12)] string? OtpCode = null,
     [StringLength(200)] string? DeviceId = null,
-    string? IpAddress = null);
+    string? IpAddress = null,
+    Guid? ChallengeId = null);
