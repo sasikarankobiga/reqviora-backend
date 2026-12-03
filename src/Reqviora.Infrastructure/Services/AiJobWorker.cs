@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using Reqviora.Infrastructure.Persistence;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -66,12 +68,23 @@ public sealed class AiJobWorker(
                 return true;
             }
 
+            if (!await HasConsentAsync(scope.ServiceProvider, job.OwnerId, stoppingToken))
+            {
+                await CancelForConsentAsync(repository, job.Id, job.OwnerId, stoppingToken);
+                return true;
+            }
+
             var ai = scope.ServiceProvider.GetRequiredService<IAIService>();
             var structured = job.Prompt.StartsWith(BuilderAssistContract.JobPrefix, StringComparison.Ordinal);
             var result = structured
                 ? await ai.CompleteJsonAsync(
                     BuilderAssistContract.CreatePrompt(job.Prompt[BuilderAssistContract.JobPrefix.Length..]), execution.Token)
                 : await ai.CompleteAsync(job.Prompt, execution.Token);
+            if (!await HasConsentAsync(scope.ServiceProvider, job.OwnerId, stoppingToken))
+            {
+                await CancelForConsentAsync(repository, job.Id, job.OwnerId, stoppingToken);
+                return true;
+            }
             if (result.Length > options.Value.MaxResultCharacters)
                 throw new InvalidDataException("The AI provider result exceeded the configured limit.");
             if (structured) result = BuilderAssistContract.ValidateAndSerialize(result);
@@ -91,6 +104,11 @@ public sealed class AiJobWorker(
         }
         catch (Exception exception)
         {
+            if (!await HasConsentAsync(scope.ServiceProvider, job.OwnerId, stoppingToken))
+            {
+                await CancelForConsentAsync(repository, job.Id, job.OwnerId, stoppingToken);
+                return true;
+            }
             if (!await repository.CancelLeasedAsync(job.Id, _leaseOwner, clock.GetUtcNow(), stoppingToken))
             {
                 var timedOut = exception is OperationCanceledException or
@@ -117,6 +135,17 @@ public sealed class AiJobWorker(
         }
 
         return true;
+    }
+
+    private static Task<bool> HasConsentAsync(IServiceProvider services, Guid ownerId, CancellationToken ct) =>
+        ExternalAiPolicyConsent.HasCurrentAsync(services.GetRequiredService<ReqvioraDbContext>(),
+            services.GetRequiredService<IConfiguration>(), ownerId, ct);
+
+    private async Task CancelForConsentAsync(IAiJobRepository repository, Guid jobId, Guid ownerId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        await repository.RequestCancellationAsync(jobId, ownerId, now, ct);
+        await repository.CancelLeasedAsync(jobId, _leaseOwner, now, ct);
     }
 
     private TimeSpan Backoff(int attempt)

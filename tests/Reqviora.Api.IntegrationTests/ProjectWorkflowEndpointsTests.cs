@@ -271,6 +271,23 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         using var denied = await outsider.SendAsync(deniedRequest);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 
+        using var missingPolicyRequest = new HttpRequestMessage(HttpMethod.Post, "/api/ai/jobs")
+        {
+            Content = JsonContent.Create(new { projectId = factory.Project.Id, prompt = "Generate" })
+        };
+        missingPolicyRequest.Headers.Add("Idempotency-Key", "no-consent");
+        using var missingPolicy = await owner.SendAsync(missingPolicyRequest);
+        Assert.Equal(HttpStatusCode.Forbidden, missingPolicy.StatusCode);
+
+        using var builderRequest = new HttpRequestMessage(HttpMethod.Post, "/api/ai/jobs/builder-assist")
+        {
+            Content = JsonContent.Create(new { projectId = factory.Project.Id, context = "Generate", consentGranted = true })
+        };
+        builderRequest.Headers.Add("Idempotency-Key", "no-consent");
+        using var builderDenied = await owner.SendAsync(builderRequest);
+        Assert.Equal(HttpStatusCode.Forbidden, builderDenied.StatusCode);
+
+        await DecideExternalAiPolicyAsync(owner, true);
         using var createRequest = new HttpRequestMessage(HttpMethod.Post, "/api/ai/jobs")
         {
             Content = JsonContent.Create(new { projectId = factory.Project.Id, prompt = "Generate" })
@@ -299,6 +316,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.Equal(factory.Project.Id, persisted!.ProjectId);
         Assert.Equal("pending", persisted.State);
 
+        await DecideExternalAiPolicyAsync(owner, false);
         using var cancel = await owner.PostAsync($"/api/ai/jobs/{first.Id}/cancel", null);
         Assert.Equal(HttpStatusCode.Accepted, cancel.StatusCode);
         var cancelled = await cancel.Content.ReadFromJsonAsync<AiJobStatus>();

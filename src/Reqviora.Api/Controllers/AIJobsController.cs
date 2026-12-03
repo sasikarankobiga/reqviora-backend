@@ -6,11 +6,15 @@ using Microsoft.Extensions.Options;
 using Reqviora.Application.Common.Interfaces;
 using Reqviora.Application.Features.AIOrchestration;
 using Reqviora.Infrastructure.Services;
+using Reqviora.Infrastructure.Persistence;
+using Reqviora.Api.Features.Authentication;
+using Reqviora.Api.Features.ProjectWorkflow;
 
 namespace Reqviora.Api.Controllers;
 
 [ApiController, Authorize, Route("api/ai/jobs")]
-public sealed class AIJobsController(IAIJobQueue jobs, IOptions<AiOptions> options) : ControllerBase
+public sealed class AIJobsController(IAIJobQueue jobs, IOptions<AiOptions> options,
+    ReqvioraDbContext db, IConfiguration config) : ControllerBase
 {
     private const string BuilderKeyPrefix = "builder-assist/";
     public sealed record CreateAiJob(
@@ -60,6 +64,9 @@ public sealed class AIJobsController(IAIJobQueue jobs, IOptions<AiOptions> optio
                         ? "A project is required."
                         : "The Idempotency-Key header is required."]
             }));
+        await ProjectApiAccess.RequireWriteAsync(db, projectId, ownerId, cancellationToken);
+        if (!await ExternalAiConsent.HasCurrentAsync(db, config, ownerId, cancellationToken))
+            return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
         var result = await jobs.EnqueueAsync(
             ownerId, projectId, prompt, idempotencyKey, cancellationToken);
         return AcceptedAtAction(nameof(Get), new { id = result.Job.Id }, new
