@@ -272,6 +272,8 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
         order.Status = PaymentStatuses.Refunded;
         order.UpdatedAt = completedAt;
         order.ConcurrencyToken = Guid.NewGuid();
+        // Reconciliation and callbacks both lock the order before changing entitlements.
+        await db.SaveChangesAsync(ct);
         await RevokeEntitlementAsync(order, completedAt, ct);
         Audit(order.Id, administratorId, "RefundCompleted", "Succeeded", null, completedAt);
         await db.SaveChangesAsync(ct);

@@ -31,6 +31,7 @@ public class ReqvioraDbContext : DbContext
     public DbSet<AiUsageAttempt> AiUsageAttempts => Set<AiUsageAttempt>();
     public DbSet<PrivacyRequest> PrivacyRequests => Set<PrivacyRequest>();
     public DbSet<RateLimitBucket> RateLimitBuckets => Set<RateLimitBucket>();
+    public DbSet<StorageOrphanObservation> StorageOrphanObservations => Set<StorageOrphanObservation>();
     public DbSet<VoiceTranscript> VoiceTranscripts => Set<VoiceTranscript>();
     public DbSet<VoiceTranscriptSegment> VoiceTranscriptSegments => Set<VoiceTranscriptSegment>();
 
@@ -89,6 +90,15 @@ public class ReqvioraDbContext : DbContext
             entity.Property(x => x.Bucket).HasMaxLength(64);
             entity.HasKey(x => new { x.Bucket, x.Window });
             entity.HasIndex(x => x.Window);
+        });
+        modelBuilder.Entity<StorageOrphanObservation>(entity =>
+        {
+            entity.HasKey(x => x.ObjectId);
+            entity.Property(x => x.ObjectId).HasMaxLength(64).IsUnicode(false);
+            entity.Property(x => x.Scope).HasMaxLength(64).IsUnicode(false);
+            entity.Property(x => x.Version).HasMaxLength(64).IsUnicode(false);
+            entity.Property(x => x.Revision).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.Scope, x.DayNumber });
         });
         BusinessReferenceConfiguration.Configure(modelBuilder, Database.IsNpgsql(), Database.IsSqlServer());
         DraftPersistenceConfiguration.Configure(modelBuilder, Database.IsSqlServer());

@@ -2389,6 +2389,45 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                     b.ToTable("ScreenActions");
                 });
 
+            modelBuilder.Entity("Reqviora.Domain.Entities.StorageOrphanObservation", b =>
+                {
+                    b.Property<string>("ObjectId")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("DayNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("FirstObservedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("Protected")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("ObjectId");
+
+                    b.HasIndex("Scope", "DayNumber");
+
+                    b.ToTable("StorageOrphanObservations");
+                });
+
             modelBuilder.Entity("Reqviora.Domain.Entities.SupportIncident", b =>
                 {
                     b.Property<Guid>("Id")

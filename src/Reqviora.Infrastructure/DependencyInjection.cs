@@ -280,7 +280,8 @@ public static class DependencyInjection
             {
                 client.BaseAddress = new Uri(storage.SupabaseUrl, UriKind.Absolute);
                 client.Timeout = TimeSpan.FromSeconds(120);
-            });
+            }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+                .RedactLoggedHeaders(["apikey", "Authorization"]);
         }
         var billing = configuration.GetSection(BillingOptions.SectionName).Get<BillingOptions>() ?? new BillingOptions();
         services.AddHttpClient<IPayHereRefundGateway, PayHereRefundGateway>(client =>
@@ -339,6 +340,10 @@ public static class DependencyInjection
                 storage.Provider.Equals("Supabase", StringComparison.OrdinalIgnoreCase)
                     ? serviceProvider.GetRequiredService<SupabaseFileStorageService>()
                     : serviceProvider.GetRequiredService<FileStorageService>())
-            .AddScoped<FileStorageService>();
+            .AddScoped<FileStorageService>()
+            .AddScoped<IPrivateObjectInventory>(provider => storage.Provider.Equals("Supabase", StringComparison.OrdinalIgnoreCase)
+                ? provider.GetRequiredService<SupabaseFileStorageService>()
+                : provider.GetRequiredService<FileStorageService>())
+            .AddScoped<StorageOrphanReview>();
     }
 }

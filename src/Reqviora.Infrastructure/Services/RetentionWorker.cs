@@ -33,6 +33,7 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, IConfiguration 
                     var cutoff = now.AddDays(-configuration.GetValue<int>("Retention:ApprovedSecurityAuditDays"));
                     await db.LoginAudits.Where(x => x.OccurredAt < cutoff).ExecuteDeleteAsync(stoppingToken);
                     await db.AuditEvents.Where(x => x.OccurredAt < cutoff && !x.Path.StartsWith("/internal/privacy/") &&
+                        !x.Path.StartsWith("/internal/storage/") &&
                         !x.Path.StartsWith("/api/privacy") && !x.Path.StartsWith("/api/admin/privacy"))
                         .ExecuteDeleteAsync(stoppingToken);
                 }

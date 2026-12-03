@@ -7,7 +7,7 @@ namespace Reqviora.Infrastructure.Services;
 public sealed class FileStorageService(
     IOptions<StorageOptions> options,
     IFileThreatScanner threatScanner,
-    ILogger<FileStorageService> logger) : IFileStorageService
+    ILogger<FileStorageService> logger) : IFileStorageService, IPrivateObjectInventory
 {
     public async Task<string> SaveAsync(Stream content, string fileName, CancellationToken cancellationToken = default)
     {
@@ -79,6 +79,54 @@ public sealed class FileStorageService(
         cancellationToken.ThrowIfCancellationRequested();
         _ = ResolvePrivatePath(storagePath);
         return Task.FromResult<Uri?>(null);
+    }
+
+    public Task<PrivateInventoryPage> ListAsync(DateOnly day, CancellationToken ct)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Value.RootPath));
+        var scope = StorageInventoryRules.Hash("local\n" + (OperatingSystem.IsWindows() ? root.ToUpperInvariant() : root));
+        var prefix = StorageInventoryRules.Prefix(day);
+        var directory = new DirectoryInfo(root);
+        foreach (var segment in prefix.Split('/'))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!CheckInventoryDirectory(directory)) return Task.FromResult(new PrivateInventoryPage(scope, [], 0, false));
+            directory = new DirectoryInfo(Path.Combine(directory.FullName, segment));
+        }
+        if (!CheckInventoryDirectory(directory)) return Task.FromResult(new PrivateInventoryPage(scope, [], 0, false));
+
+        var objects = new List<InventoryObject>();
+        var ignored = 0;
+        foreach (var entry in directory.EnumerateFileSystemInfos())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (objects.Count + ignored == StorageInventoryRules.MaxEntries)
+                return Task.FromResult(new PrivateInventoryPage(scope, objects.ToArray(), ignored, true));
+            if (entry is not FileInfo file || (entry.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                !StorageInventoryRules.ManagedFileName().IsMatch(file.Name))
+            {
+                ignored++;
+                continue;
+            }
+            var changed = file.LastWriteTimeUtc > file.CreationTimeUtc ? file.LastWriteTimeUtc : file.CreationTimeUtc;
+            objects.Add(new(prefix + "/" + file.Name, changed, $"{changed.Ticks}:{file.Length}"));
+        }
+        return Task.FromResult(new PrivateInventoryPage(scope, objects.ToArray(), ignored, false));
+    }
+
+    private static bool CheckInventoryDirectory(DirectoryInfo directory)
+    {
+        try
+        {
+            var attributes = File.GetAttributes(directory.FullName);
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                throw new IOException("Storage inventory requires an ordinary directory.");
+            return true;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
     }
 
     private string ResolvePrivatePath(string storagePath)
