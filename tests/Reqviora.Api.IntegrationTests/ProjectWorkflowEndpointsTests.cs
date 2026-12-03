@@ -435,6 +435,10 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             evidence = new[] { new { sourceId = "SRC-INPUT", locator = "line 1", pageNumber = (int?)null,
                 startOffset = 0, endOffset = 18, quote = "Users need sign in" } }
         };
+        using var unaccepted = await owner.PostAsJsonAsync(path + "/input-intelligence/requirements/extract", input);
+        Assert.Equal(HttpStatusCode.Forbidden, unaccepted.StatusCode);
+        Assert.Empty(factory.CandidateStore.Items);
+        await DecideExternalAiPolicyAsync(owner, true);
         using var response = await owner.PostAsJsonAsync(path + "/input-intelligence/requirements/extract", input);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var payload = await response.Content.ReadFromJsonAsync<RequirementExtractionPayload>();
@@ -457,6 +461,10 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         var secondPayload = await second.Content.ReadFromJsonAsync<RequirementExtractionPayload>();
         Assert.NotEqual(candidate.Id, Assert.Single(secondPayload!.Candidates).Id);
+        Assert.Equal(2, factory.CandidateStore.Items.Count);
+        await DecideExternalAiPolicyAsync(owner, false);
+        using var withdrawn = await owner.PostAsJsonAsync(path + "/input-intelligence/requirements/extract", input);
+        Assert.Equal(HttpStatusCode.Forbidden, withdrawn.StatusCode);
         Assert.Equal(2, factory.CandidateStore.Items.Count);
     }
 
@@ -1274,6 +1282,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             owner.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt.Token);
         }
         var path = $"/api/projects/{_factory.Project.Id}";
+        await DecideExternalAiPolicyAsync(owner, true);
         using var extraction = await owner.PostAsJsonAsync(path + "/input-intelligence/requirements/extract", new
         {
             languageCode = "en", inputText = "Users need sign in", consentGranted = true,
