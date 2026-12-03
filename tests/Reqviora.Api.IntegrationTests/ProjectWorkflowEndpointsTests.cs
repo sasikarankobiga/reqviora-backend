@@ -1362,7 +1362,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
     public void Dispose() => _factory.Dispose();
 
     [Fact]
-    public async Task Native_Gemini_candidate_flows_from_extraction_to_Studio_review()
+    public async Task Native_Gemini_candidate_flows_from_review_to_canonical_Studio_blueprint()
     {
         using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
@@ -1394,11 +1394,47 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         var studioCandidates = await owner.GetFromJsonAsync<ReviewedRequirement[]>(path + "/requirements/candidates");
         Assert.Equal(candidate.Id, Assert.Single(studioCandidates!).Id);
         Assert.Equal(RequirementReviewStatus.Suggested, studioCandidates![0].Status);
+
+        using var studioDraft = await owner.PutAsJsonAsync(path + "/drafts/current", new
+        {
+            draft = new
+            {
+                studioV7 = new
+                {
+                    targets = new[] { "Mobile" },
+                    screens = new[] { new { id = "sign-in", name = "Sign in",
+                        features = new[] { "Sign in" }, elements = new[] { "Button" } } }
+                }
+            },
+            expectedConcurrencyToken = (Guid?)null
+        });
+        studioDraft.EnsureSuccessStatusCode();
+        var savedDraft = (await studioDraft.Content.ReadFromJsonAsync<ProjectDraftResponse>())!;
+        var mapRequest = new
+        {
+            expectedConcurrencyToken = savedDraft.ConcurrencyToken,
+            links = new[] { new { screenId = "sign-in", feature = "Sign in", requirementIds = new[] { candidate.Id } } }
+        };
+        using var suggested = await owner.PostAsJsonAsync(path + "/blueprints/map-studio", mapRequest);
+        Assert.Equal(HttpStatusCode.Conflict, suggested.StatusCode);
+
         using var review = await owner.PostAsJsonAsync(path + $"/requirements/{candidate.Id}/review",
             new { expectedRevision = 1, decision = "accept" });
         review.EnsureSuccessStatusCode();
         var confirmed = await owner.GetFromJsonAsync<ReviewedRequirement>(path + $"/requirements/candidates/{candidate.Id}");
         Assert.Equal(RequirementReviewStatus.Confirmed, confirmed!.Status);
+
+        using var mapping = await owner.PostAsJsonAsync(path + "/blueprints/map-studio", mapRequest);
+        mapping.EnsureSuccessStatusCode();
+        var mappedDraft = (await mapping.Content.ReadFromJsonAsync<ProjectDraftResponse>())!;
+        Assert.Equal(savedDraft.Version + 1, mappedDraft.Version);
+        Assert.True(mappedDraft.Draft.GetProperty("studioBlueprintMapped").GetBoolean());
+        var canonical = (await owner.GetFromJsonAsync<BlueprintVersionResponse>(path + "/blueprints/current"))!;
+        Assert.Equal(candidate.Id, Assert.Single(canonical.Blueprint!.Requirements).Id);
+        Assert.Equal("Sign in", Assert.Single(canonical.Blueprint.Screens).Name);
+
+        using var stale = await owner.PostAsJsonAsync(path + "/blueprints/map-studio", mapRequest);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
     }
 
     private sealed class GeminiFixture : HttpMessageHandler
