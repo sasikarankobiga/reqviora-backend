@@ -11,11 +11,7 @@ namespace Reqviora.Api.Controllers;
 
 [ApiController, Authorize, Route("api/projects/{projectId:guid}/stitch")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
- Varmitha
-public sealed class StitchController(ReqvioraDbContext db, IConfiguration config, LegacyStitchDesignService stitch) : ControllerBase
-
 public sealed class StitchController(ReqvioraDbContext db, IConfiguration config, StitchCandidateService stitch) : ControllerBase
- develop
 {
     public sealed record GenerateStitchCandidateRequest([Required, StringLength(12000)] string Prompt,
         [Required, RegularExpression("^(MOBILE|DESKTOP|TABLET)$")] string DeviceType,

@@ -40,6 +40,7 @@ public sealed class ProjectQuotaGateFilter(ReqvioraDbContext db,
         else if (context.ActionArguments.TryGetValue("request", out value))
         {
             if (value is AIJobsController.CreateAiJob ai) projectId = ai.ProjectId;
+            else if (value is AIJobsController.CreateBuilderAssistJob builder) projectId = builder.ProjectId;
             else if (value is McpV1Controller.ToolCallRequest mcp) projectId = mcp.ProjectId;
         }
 

@@ -94,18 +94,11 @@ public sealed class AuthService(
         if (existingToken is null || !existingToken.User.EmailVerified || existingToken.User.IsDisabled)
             return Result<AuthResponseDto>.Failure("Invalid or expired refresh token.");
 
- Varmitha
-        // A rotated token presented again indicates potential theft. Follow only
-        // its own successor chain, not other independently authenticated devices.
-        if (existingToken.RevokedAt is not null && existingToken.ReplacedByTokenHash is not null)
-        {
-            await RevokeSuccessorsAsync(existingToken, now, cancellationToken);
-
+        // Revoke only the replayed refresh token's successor chain, atomically.
         if (existingToken.RevokedAt is not null)
         {
             if (existingToken.ReplacedByTokenHash is { } successor)
                 await users.RevokeRefreshSessionAsync(existingToken.UserId, successor, now, cancellationToken);
- develop
             return Result<AuthResponseDto>.Failure("Invalid or expired refresh token.");
         }
         if (!existingToken.IsActive(now))
