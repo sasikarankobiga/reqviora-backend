@@ -1,0 +1,167 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Extensions.Options;
+
+namespace Reqviora.Infrastructure.Services;
+
+public sealed class StitchOptions
+{
+    public bool Enabled { get; set; }
+    public string ApiKey { get; set; } = "";
+    public int TimeoutSeconds { get; set; } = 180;
+    public bool Configured => Enabled && !string.IsNullOrWhiteSpace(ApiKey);
+}
+
+public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> options)
+{
+    internal const string Endpoint = "https://stitch.googleapis.com/mcp";
+    private const string InitialVersion = "2025-03-26";
+    private const int MaxResponseCharacters = 2_000_000;
+
+    public async Task<Session> ConnectAsync(CancellationToken ct)
+    {
+        var session = new Session(http, options.Value.ApiKey);
+        await session.InitializeAsync(ct);
+        return session;
+    }
+
+    public sealed class Session(HttpClient http, string apiKey)
+    {
+        private string? _sessionId;
+        private string _version = InitialVersion;
+        private int _nextId;
+
+        internal async Task InitializeAsync(CancellationToken ct)
+        {
+            var result = await RequestAsync("initialize", new
+            {
+                protocolVersion = InitialVersion, capabilities = new { },
+                clientInfo = new { name = "REQVIORA", version = "1.0" }
+            }, ct);
+            _version = result.GetProperty("protocolVersion").GetString() ?? throw InvalidResponse();
+            if (_version is not (InitialVersion or "2025-06-18" or "2025-11-25"))
+                throw InvalidResponse();
+
+            using var request = Message(new { jsonrpc = "2.0", method = "notifications/initialized" });
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            RequireSuccess(response);
+        }
+
+        public async Task<JsonElement> CallAsync(string tool, object arguments, CancellationToken ct)
+        {
+            var result = await RequestAsync("tools/call", new { name = tool, arguments }, ct);
+            if (result.TryGetProperty("isError", out var error) && error.ValueKind == JsonValueKind.True)
+                throw new ExternalProviderException("STITCH_TOOL_FAILED", "Stitch rejected the design operation.");
+            if (result.TryGetProperty("structuredContent", out var structured))
+                return structured;
+            if (result.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+                foreach (var part in content.EnumerateArray())
+                    if (part.TryGetProperty("type", out var type) && type.GetString() == "text" &&
+                        part.TryGetProperty("text", out var text) && text.GetString() is { } payload)
+                    {
+                        using var document = Parse(payload);
+                        return document.RootElement.Clone();
+                    }
+            throw InvalidResponse();
+        }
+
+        internal async Task<string[]> ListToolsAsync(CancellationToken ct)
+        {
+            var names = new List<string>();
+            string? cursor = null;
+            for (var page = 0; page < 5; page++)
+            {
+                var result = await RequestAsync("tools/list",
+                    cursor is null ? new { } : new { cursor }, ct);
+                names.AddRange(result.GetProperty("tools").EnumerateArray()
+                    .Select(tool => tool.GetProperty("name").GetString()).OfType<string>());
+                if (!result.TryGetProperty("nextCursor", out var next) || (cursor = next.GetString()) is null)
+                    return names.ToArray();
+            }
+            throw InvalidResponse();
+        }
+
+        private async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct)
+        {
+            var id = ++_nextId;
+            using var request = Message(new { jsonrpc = "2.0", id, method, @params = parameters });
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            RequireSuccess(response);
+            if (method == "initialize" && response.Headers.TryGetValues("Mcp-Session-Id", out var headers))
+                _sessionId = headers.Single();
+
+            if (response.Content.Headers.ContentType?.MediaType == "application/json")
+            {
+                using var document = Parse(await ExternalProviderProtocol.ReadBoundedAsync(
+                    response.Content, "Stitch", MaxResponseCharacters, ct));
+                return Result(document.RootElement, id);
+            }
+            if (response.Content.Headers.ContentType?.MediaType != "text/event-stream")
+                throw InvalidResponse();
+
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            using var reader = new StreamReader(stream);
+            var line = new System.Text.StringBuilder();
+            var data = new System.Text.StringBuilder();
+            var buffer = new char[4096];
+            var total = 0;
+            int count;
+            while ((count = await reader.ReadAsync(buffer.AsMemory(), ct)) > 0)
+            {
+                total += count;
+                if (total > MaxResponseCharacters) throw InvalidResponse();
+                for (var index = 0; index < count; index++)
+                {
+                    if (buffer[index] != '\n')
+                    {
+                        line.Append(buffer[index]);
+                        continue;
+                    }
+                    var value = line.ToString().TrimEnd('\r');
+                    line.Clear();
+                    if (value.StartsWith("data:", StringComparison.Ordinal))
+                        data.AppendLine(value[5..].TrimStart(' '));
+                    if (value.Length != 0 || data.Length == 0) continue;
+                    using var document = Parse(data.ToString());
+                    data.Clear();
+                    var root = document.RootElement;
+                    if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("id", out var key) &&
+                        key.ValueKind == JsonValueKind.Number && key.TryGetInt32(out var responseId) && responseId == id)
+                        return Result(root, id);
+                }
+            }
+            throw InvalidResponse();
+        }
+
+        private HttpRequestMessage Message(object body)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, Endpoint) { Content = JsonContent.Create(body) };
+            request.Headers.Add("Accept", "application/json, text/event-stream");
+            request.Headers.Add("X-Goog-Api-Key", apiKey);
+            request.Headers.Add("MCP-Protocol-Version", _version);
+            if (_sessionId is not null) request.Headers.Add("Mcp-Session-Id", _sessionId);
+            return request;
+        }
+
+        private static JsonElement Result(JsonElement root, int id)
+        {
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("id", out var key) ||
+                key.ValueKind != JsonValueKind.Number || !key.TryGetInt32(out var actual) || actual != id ||
+                !root.TryGetProperty("result", out var result) || result.ValueKind != JsonValueKind.Object)
+                throw InvalidResponse();
+            return result.Clone();
+        }
+
+        private static JsonDocument Parse(string text) => JsonDocument.Parse(text,
+            new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 40 });
+
+        private static void RequireSuccess(HttpResponseMessage response)
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new ExternalProviderException($"STITCH_HTTP_{(int)response.StatusCode}", "Stitch rejected the request.");
+        }
+
+        private static ExternalProviderException InvalidResponse() =>
+            new("STITCH_INVALID_RESPONSE", "Stitch returned no usable response.");
+    }
+}

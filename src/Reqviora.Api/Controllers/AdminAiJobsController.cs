@@ -1,8 +1,11 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
 using Reqviora.Api.Configuration;
 using Reqviora.Application.Features.AIOrchestration;
+using Reqviora.Infrastructure.Services;
 
 namespace Reqviora.Api.Controllers;
 
@@ -29,4 +32,37 @@ public sealed class AdminAiJobsController(IAiQueueMonitoring monitoring) : Contr
 
     [HttpGet("health")]
     public Task<AiQueueHealth> Health(CancellationToken ct) => monitoring.HealthAsync(ct);
+
+    [HttpGet("capabilities")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public AdminAiCapabilities Capabilities([FromServices] IOptions<AiOptions> options,
+        [FromServices] IOptions<StitchOptions> stitch)
+    {
+        var settings = options.Value;
+        var configured = settings.UsesGemini
+            ? GeminiAiService.IsConfigured(settings)
+            : !string.IsNullOrWhiteSpace(settings.ApiKey) && !string.IsNullOrWhiteSpace(settings.Model);
+        return new(
+            new(settings.UsesGemini ? "gemini" : "openai_compatible",
+                !settings.Enabled ? "disabled" : configured ? "configured" : "missing_configuration",
+                ["durable_text_completion", "requirement_extraction", "document_summary", "blueprint_screen_suggestion",
+                 "durable_builder_assist"]),
+            new("stitch", stitch.Value.Configured ? "configured" : "unavailable",
+                stitch.Value.Configured ? ["generate", "regenerate", "retrieve", "import_preview", "import"] : []));
+    }
+    [HttpGet("capabilities/stitch-probe")]
+    [EnableRateLimiting("stitch")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<AiCapabilityProvider> ProbeStitch([FromServices] StitchDesignService stitch, CancellationToken ct)
+    {
+        if (!stitch.Configured) return new("stitch", "unavailable", []);
+        try { return new("stitch", "reachable", await stitch.ProbeAsync(ct)); }
+        catch (ExternalProviderException error)
+        {
+            return new("stitch", error.Code == "STITCH_HTTP_429" ? "rate_limited" : "unavailable", []);
+        }
+    }
 }
+
+public sealed record AiCapabilityProvider(string Provider, string Status, string[] SupportedOperations);
+public sealed record AdminAiCapabilities(AiCapabilityProvider Completion, AiCapabilityProvider ScreenDesign);

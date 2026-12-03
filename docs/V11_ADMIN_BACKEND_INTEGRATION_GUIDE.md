@@ -40,3 +40,6 @@ Use bearer credentials, refresh sessions through the existing authenticated clie
 - Confirm actual CI results for the final commit and run Flutter end-to-end tests using the real authenticated entry point.
 
 The added backend regression cases exercise anonymous access across the admin route groups. They do not substitute for authenticated UI acceptance or live provider testing.
+## AI provider capabilities
+
+`GET /api/admin/ai-jobs/capabilities` requires administrator authorization. The response separates `completion` from `screenDesign`. Each contains `provider`, `status`, and `supportedOperations`. These fields describe local configuration. Use `GET /api/admin/ai-jobs/capabilities/stitch-probe` for a live tool discovery check. See [AI provider integration](AI_PROVIDER_INTEGRATION.md).

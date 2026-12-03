@@ -18,7 +18,8 @@ internal static class ExternalProviderProtocol
         int maxAttempts,
         int baseRetryMilliseconds,
         int maxResponseCharacters,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool respectRetryAfter = false)
     {
         maxAttempts = Math.Clamp(maxAttempts, 1, 5);
         baseRetryMilliseconds = Math.Clamp(baseRetryMilliseconds, 10, 5000);
@@ -32,7 +33,15 @@ internal static class ExternalProviderProtocol
                     request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 if (IsTransient(response.StatusCode) && attempt < maxAttempts)
                 {
-                    await DelayAsync(attempt, baseRetryMilliseconds, cancellationToken);
+                    var retryAfter = respectRetryAfter ? response.Headers.RetryAfter : null;
+                    var providerDelay = retryAfter?.Delta ??
+                        (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : TimeSpan.Zero);
+                    if (providerDelay > TimeSpan.FromMinutes(10))
+                        throw new ExternalProviderException(
+                            $"{providerName.ToUpperInvariant()}_HTTP_{(int)response.StatusCode}",
+                            $"{providerName} provider is temporarily unavailable.");
+                    var localDelay = TimeSpan.FromMilliseconds(baseRetryMilliseconds * attempt);
+                    await Task.Delay(providerDelay > localDelay ? providerDelay : localDelay, cancellationToken);
                     continue;
                 }
                 if (!response.IsSuccessStatusCode)
@@ -66,7 +75,7 @@ internal static class ExternalProviderProtocol
             $"{providerName} provider retry limit was reached.");
     }
 
-    private static async Task<string> ReadBoundedAsync(HttpContent content, string providerName,
+    internal static async Task<string> ReadBoundedAsync(HttpContent content, string providerName,
         int maxCharacters, CancellationToken cancellationToken)
     {
         await using var stream = await content.ReadAsStreamAsync(cancellationToken);

@@ -443,6 +443,9 @@ public sealed class AccountSecurityEndpointsTests
         };
         using var challenge = await client.PostAsJsonAsync("/api/auth/browser/login", credentials);
         Assert.Equal(HttpStatusCode.Unauthorized, challenge.StatusCode);
+        Assert.False(challenge.Headers.Contains("Set-Cookie"));
+        using var challengeBody = JsonDocument.Parse(await challenge.Content.ReadAsStringAsync());
+        Assert.Equal("second_factor_required", challengeBody.RootElement.GetProperty("code").GetString());
         using var login = await client.PostAsJsonAsync("/api/auth/browser/login", new
         { credentials.email, credentials.password, credentials.deviceId, otpCode = factory.Email.LastBody() });
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
@@ -503,6 +506,48 @@ public sealed class AccountSecurityEndpointsTests
     }
 
     [Fact]
+    public async Task Admin_ai_capabilities_distinguish_configuration_from_live_design_support()
+    {
+        using var factory = new AccountApiFactory(admin: true);
+        factory.EnableSeedMfa();
+        using var client = factory.AuthenticatedClient();
+        using var response = await client.GetAsync("/api/admin/ai-jobs/capabilities");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var completion = document.RootElement.GetProperty("completion");
+        Assert.Equal("openai_compatible", completion.GetProperty("provider").GetString());
+        Assert.Equal("disabled", completion.GetProperty("status").GetString());
+        var design = document.RootElement.GetProperty("screenDesign");
+        Assert.Equal("stitch", design.GetProperty("provider").GetString());
+        Assert.Equal("unavailable", design.GetProperty("status").GetString());
+        Assert.Empty(design.GetProperty("supportedOperations").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task OpenApi_publishes_browser_response_and_csrf_header_without_bearer_requirement()
+    {
+        using var factory = new AccountApiFactory();
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/swagger/v1/swagger.json");
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var paths = document.RootElement.GetProperty("paths");
+        var login = paths.GetProperty("/api/auth/browser/login").GetProperty("post");
+        Assert.Empty(Assert.Single(login.GetProperty("security").EnumerateArray()).EnumerateObject());
+        Assert.True(login.GetProperty("responses").TryGetProperty("401", out _));
+        var refresh = paths.GetProperty("/api/auth/browser/refresh").GetProperty("post");
+        var header = Assert.Single(refresh.GetProperty("parameters").EnumerateArray());
+        Assert.Equal("X-CSRF-Token", header.GetProperty("name").GetString());
+        Assert.True(header.GetProperty("required").GetBoolean());
+        Assert.True(refresh.GetProperty("responses").TryGetProperty("409", out _));
+        var schema = document.RootElement.GetProperty("components").GetProperty("schemas")
+            .GetProperty("BrowserAuthResponseDto").GetProperty("properties");
+        Assert.Equal(new[] { "accessToken", "accessTokenExpiresAt", "csrfToken", "displayName",
+                "email", "tokenType", "userId" },
+            schema.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    [Fact]
     public async Task Credentialed_cors_allows_only_the_configured_browser_origin()
     {
         using var factory = new AccountApiFactory();
@@ -522,6 +567,60 @@ public sealed class AccountSecurityEndpointsTests
         using var denied = await Preflight("https://evil.example.test");
         Assert.False(denied.Headers.Contains("Access-Control-Allow-Origin"));
         Assert.False(denied.Headers.Contains("Access-Control-Allow-Credentials"));
+    }
+
+    [Theory]
+    [InlineData("refresh", HttpStatusCode.Unauthorized)]
+    [InlineData("logout", HttpStatusCode.NoContent)]
+    public async Task Stale_browser_credential_revokes_only_its_session_chain(string operation, HttpStatusCode status)
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            HandleCookies = false,
+            BaseAddress = new Uri("https://localhost")
+        });
+        using var scope = factory.Services.CreateScope();
+        var tokens = scope.ServiceProvider.GetRequiredService<ITokenService>();
+        var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+        var original = tokens.CreateRefreshToken();
+        var independent = factory.AddSession(factory.User);
+        db.RefreshTokens.Add(new RefreshToken { UserId = factory.User.Id,
+            TokenHash = original.TokenHash, ExpiresAt = original.ExpiresAt });
+        await db.SaveChangesAsync();
+        var csrf = new string('a', 64);
+        using var rotated = await Send("refresh", original.Token, csrf);
+        Assert.Equal(HttpStatusCode.OK, rotated.StatusCode);
+        var cookies = rotated.Headers.GetValues("Set-Cookie").ToArray();
+        var replacement = Value(cookies, "__Host-reqviora.refresh");
+        var replacementCsrf = Value(cookies, "__Host-reqviora.csrf");
+
+        using var stale = await Send(operation, original.Token, csrf);
+        Assert.Equal(status, stale.StatusCode);
+        using var denied = await Send("refresh", replacement, replacementCsrf);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var payload = JsonDocument.Parse(await rotated.Content.ReadAsStringAsync());
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", payload.RootElement.GetProperty("accessToken").GetString());
+        using var revokedAccess = await client.GetAsync("/api/users/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedAccess.StatusCode);
+
+        using var independentClient = factory.AuthenticatedSessionClient(factory.User, independent.Id);
+        using var activeAccess = await independentClient.GetAsync("/api/users/me");
+        Assert.Equal(HttpStatusCode.OK, activeAccess.StatusCode);
+
+        async Task<HttpResponseMessage> Send(string route, string refresh, string proof)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/browser/" + route);
+            request.Headers.Add("Cookie", $"__Host-reqviora.refresh={refresh}; __Host-reqviora.csrf={proof}");
+            request.Headers.Add("X-CSRF-Token", proof);
+            return await client.SendAsync(request);
+        }
+
+        static string Value(string[] cookies, string name) =>
+            Assert.Single(cookies, cookie => cookie.StartsWith(name + "=", StringComparison.Ordinal))
+                .Split(';', 2)[0][(name.Length + 1)..];
     }
 
     [Fact]

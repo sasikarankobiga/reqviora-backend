@@ -158,7 +158,7 @@ public sealed class AuthServiceTests
         Assert.True(first.Succeeded);
         Assert.True(second.Succeeded);
         Assert.Equal(Now, refreshToken.RevokedAt);
-        Assert.Equal(1, fixture.UnitOfWork.SaveCount);
+        Assert.Equal(0, fixture.UnitOfWork.SaveCount);
     }
 
     private sealed class Fixture
@@ -223,6 +223,20 @@ public sealed class AuthServiceTests
             string tokenHash,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(RefreshTokens.SingleOrDefault(token => token.TokenHash == tokenHash));
+
+        public Task RevokeRefreshSessionAsync(Guid userId, string tokenHash, DateTimeOffset now,
+            CancellationToken cancellationToken = default)
+        {
+            string? current = tokenHash;
+            while (current is not null)
+            {
+                var token = RefreshTokens.SingleOrDefault(item => item.UserId == userId && item.TokenHash == current);
+                if (token is null) break;
+                token.RevokedAt ??= now;
+                current = token.ReplacedByTokenHash;
+            }
+            return Task.CompletedTask;
+        }
 
         public Task<bool> TryCreateAsync(User user, CancellationToken cancellationToken = default)
         {

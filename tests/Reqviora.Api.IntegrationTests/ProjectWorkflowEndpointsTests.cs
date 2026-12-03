@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -54,6 +55,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
     [Theory]
     [InlineData("/api/projects/{0}/drafts/current")]
     [InlineData("/api/projects/{0}/blueprints/current")]
+    [InlineData("/api/projects/{0}/blueprints/studio-preview")]
     [InlineData("/api/projects/{0}/requirements")]
     [InlineData("/api/projects/{0}/features")]
     [InlineData("/api/projects/{0}/screens")]
@@ -90,6 +92,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
     [Theory]
     [InlineData("/api/projects/{0}/drafts/current")]
     [InlineData("/api/projects/{0}/blueprints/current")]
+    [InlineData("/api/projects/{0}/blueprints/studio-preview")]
     [InlineData("/api/projects/{0}/requirements")]
     [InlineData("/api/projects/{0}/features")]
     [InlineData("/api/projects/{0}/screens")]
@@ -123,6 +126,54 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             $"/api/projects/{_factory.Project.Id}/exports/from-revision/{Guid.NewGuid()}",
             null);
         Assert.Equal(HttpStatusCode.Forbidden, export.StatusCode);
+    }
+
+    [Fact]
+    public async Task Stitch_checks_project_access_before_provider_configuration()
+    {
+        var route = $"/api/projects/{_factory.Project.Id}/stitch/designs/generate";
+        var body = new { prompt = "Design a catalogue", deviceType = "MOBILE", consentGranted = true };
+        using var stranger = CreateClient(_factory.OtherUser);
+        using var denied = await stranger.PostAsJsonAsync(route, body);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var owner = CreateClient(_factory.Owner);
+        using var missingConsent = await owner.PostAsJsonAsync(route,
+            new { body.prompt, body.deviceType, consentGranted = false });
+        Assert.Equal(HttpStatusCode.BadRequest, missingConsent.StatusCode);
+        using var unavailable = await owner.PostAsJsonAsync(route, body);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+    }
+
+    [Fact]
+    public async Task Studio_projection_reads_saved_draft_without_creating_a_canonical_version()
+    {
+        using var owner = CreateClient(_factory.Owner);
+        var path = $"/api/projects/{_factory.Project.Id}";
+        using var saved = await owner.PutAsJsonAsync(path + "/drafts/current", new
+        {
+            draft = new
+            {
+                studioV7 = new
+                {
+                    schemaVersion = "studio-v8.2", target = "Mobile",
+                    screens = new[] { new { id = "sc-1", name = "Home",
+                        features = new[] { "Quick links" }, elements = new[] { "Header" } } }
+                }
+            },
+            expectedConcurrencyToken = (Guid?)null
+        });
+        saved.EnsureSuccessStatusCode();
+        var before = await saved.Content.ReadFromJsonAsync<ProjectDraftResponse>();
+        using var response = await owner.GetAsync(path + "/blueprints/studio-preview");
+        response.EnsureSuccessStatusCode();
+        var projection = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["projection"]!;
+        Assert.Equal("studio-blueprint-v1", projection["mappingVersion"]!.GetValue<string>());
+        Assert.Equal("Home", projection["blueprint"]!["screens"]![0]!["name"]!.GetValue<string>());
+        Assert.NotEmpty(projection["issues"]!.AsArray());
+        using var canonical = await owner.GetAsync(path + "/blueprints/current");
+        Assert.Equal(HttpStatusCode.NotFound, canonical.StatusCode);
+        var after = await owner.GetFromJsonAsync<ProjectDraftResponse>(path + "/drafts/current");
+        Assert.Equal(before!.ConcurrencyToken, after!.ConcurrencyToken);
     }
 
     [Fact]
@@ -1190,6 +1241,149 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
     }
 
     public void Dispose() => _factory.Dispose();
+
+    [Fact]
+    public async Task Native_Gemini_candidate_flows_from_extraction_to_Studio_review()
+    {
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.PostConfigure<AiOptions>(options =>
+            {
+                options.Enabled = true;
+                options.Provider = "Gemini";
+                options.GeminiApiKey = "fixture";
+                options.GeminiModel = "fixture";
+            });
+            services.RemoveAll<IAIService>();
+            services.AddHttpClient<IAIService, GeminiAiService>().ConfigurePrimaryHttpMessageHandler(() => new GeminiFixture());
+        }));
+        using var owner = factory.CreateClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var jwt = scope.ServiceProvider.GetRequiredService<ITokenService>().CreateAccessToken(_factory.Owner);
+            owner.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt.Token);
+        }
+        var path = $"/api/projects/{_factory.Project.Id}";
+        using var extraction = await owner.PostAsJsonAsync(path + "/input-intelligence/requirements/extract", new
+        {
+            languageCode = "en", inputText = "Users need sign in", consentGranted = true,
+            evidence = new[] { new { sourceId = "SRC-INPUT", locator = "line 1", quote = "Users need sign in" } }
+        });
+        extraction.EnsureSuccessStatusCode();
+        var candidate = Assert.Single((await extraction.Content.ReadFromJsonAsync<RequirementExtractionPayload>())!.Candidates);
+        var studioCandidates = await owner.GetFromJsonAsync<ReviewedRequirement[]>(path + "/requirements/candidates");
+        Assert.Equal(candidate.Id, Assert.Single(studioCandidates!).Id);
+        Assert.Equal(RequirementReviewStatus.Suggested, studioCandidates![0].Status);
+        using var review = await owner.PostAsJsonAsync(path + $"/requirements/{candidate.Id}/review",
+            new { expectedRevision = 1, decision = "accept" });
+        review.EnsureSuccessStatusCode();
+        var confirmed = await owner.GetFromJsonAsync<ReviewedRequirement>(path + $"/requirements/candidates/{candidate.Id}");
+        Assert.Equal(RequirementReviewStatus.Confirmed, confirmed!.Status);
+    }
+
+    private sealed class GeminiFixture : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("https://generativelanguage.googleapis.com/v1beta/models/fixture:generateContent",
+                request.RequestUri!.AbsoluteUri);
+            using var outgoing = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            Assert.Equal("application/json", outgoing.RootElement.GetProperty("generationConfig")
+                .GetProperty("responseMimeType").GetString());
+            const string result = """
+                {"contractVersion":"1.0","candidates":[{"id":"REQ-LOGIN","title":"Sign in","description":"Users need sign in","languageCode":"en","confidence":0.95,"evidence":[{"sourceId":"SRC-INPUT","locator":"line 1","quote":"Users need sign in"}]}]}
+                """;
+            return new(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { candidates = new[] {
+                    new { finishReason = "STOP", content = new { parts = new[] { new { text = result } } } }
+                } })
+            };
+        }
+    }
+
+    [Fact]
+    public async Task Stitch_import_appends_once_and_preserves_edits()
+    {
+        using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Stitch:Enabled", "true");
+            builder.UseSetting("Stitch:ApiKey", "fixture");
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddHttpClient<StitchMcpClient>().ConfigurePrimaryHttpMessageHandler(() => new StitchFixture(false));
+                services.AddHttpClient("StitchAssets").ConfigurePrimaryHttpMessageHandler(() => new StitchFixture(true));
+            });
+        });
+        using var client = factory.CreateClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var jwt = scope.ServiceProvider.GetRequiredService<ITokenService>().CreateAccessToken(_factory.Owner);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt.Token);
+        }
+        var path = $"/api/projects/{_factory.Project.Id}";
+        var draft = JsonNode.Parse("""{"studioV7":{"schemaVersion":"studio-v8.2","screens":[{"id":"existing","name":"My edits"}]}}""")!;
+        using var initial = await client.PutAsJsonAsync(path + "/drafts/current",
+            new { draft, expectedConcurrencyToken = (Guid?)null });
+        initial.EnsureSuccessStatusCode();
+        var initialDraft = (await initial.Content.ReadFromJsonAsync<ProjectDraftResponse>())!;
+        using var generated = await client.PostAsJsonAsync(path + "/stitch/designs/generate",
+            new { prompt = "Library", deviceType = "MOBILE", consentGranted = true });
+        generated.EnsureSuccessStatusCode();
+        var designRef = Assert.Single((await generated.Content.ReadFromJsonAsync<StitchScreen[]>())!).DesignRef;
+        using var imported = await client.PostAsJsonAsync(path + "/stitch/designs/import",
+            new { designRef, expectedConcurrencyToken = initialDraft.ConcurrencyToken });
+        imported.EnsureSuccessStatusCode();
+        var saved = (await imported.Content.ReadFromJsonAsync<ProjectDraftResponse>())!;
+        var savedState = JsonNode.Parse(saved.Draft.GetRawText())!;
+        var screens = savedState["studioV7"]!["screens"]!.AsArray();
+        Assert.Equal(2, screens.Count);
+        Assert.Equal("My edits", screens[0]!["name"]!.GetValue<string>());
+        screens[1]!["name"] = "My imported edit";
+
+        using var edited = await client.PutAsJsonAsync(path + "/drafts/current",
+            new { draft = savedState, expectedConcurrencyToken = saved.ConcurrencyToken });
+        edited.EnsureSuccessStatusCode();
+        var editedDraft = (await edited.Content.ReadFromJsonAsync<ProjectDraftResponse>())!;
+        using var stale = await client.PostAsJsonAsync(path + "/stitch/designs/import",
+            new { designRef, expectedConcurrencyToken = initialDraft.ConcurrencyToken });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var repeated = await client.PostAsJsonAsync(path + "/stitch/designs/import",
+            new { designRef, expectedConcurrencyToken = editedDraft.ConcurrencyToken });
+        repeated.EnsureSuccessStatusCode();
+        var repeatDraft = (await repeated.Content.ReadFromJsonAsync<ProjectDraftResponse>())!;
+        Assert.Equal(editedDraft.ConcurrencyToken, repeatDraft.ConcurrencyToken);
+        Assert.Equal("My imported edit", repeatDraft.Draft.GetProperty("studioV7").GetProperty("screens")[1]
+            .GetProperty("name").GetString());
+    }
+
+    private sealed class StitchFixture(bool asset) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (asset)
+                return new(HttpStatusCode.OK) { Content = new StringContent("<button>Open</button>", Encoding.UTF8, "text/html") };
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var root = json.RootElement;
+            var method = root.GetProperty("method").GetString();
+            if (method == "notifications/initialized") return new(HttpStatusCode.Accepted);
+            var result = method == "initialize" ? """{"protocolVersion":"2025-03-26"}""" :
+                root.GetProperty("params").GetProperty("name").GetString() switch
+                {
+                    "create_project" => """{"structuredContent":{"name":"projects/p-1"}}""",
+                    "generate_screen_from_text" =>
+                        """{"structuredContent":{"outputComponents":[{"design":{"screens":[{"name":"projects/p-1/screens/s-1","title":"Library"}]}}]}}""",
+                    "get_screen" =>
+                        """{"structuredContent":{"name":"projects/p-1/screens/s-1","title":"Library","htmlCode":{"downloadUrl":"https://storage.googleapis.com/test/screen.html"}}}""",
+                    _ => throw new InvalidOperationException()
+                };
+            var id = root.GetProperty("id").GetInt32();
+            return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}", Encoding.UTF8, "application/json")
+            };
+        }
+    }
 
     private HttpClient CreateClient(User user, WorkflowApiFactory? factory = null)
     {

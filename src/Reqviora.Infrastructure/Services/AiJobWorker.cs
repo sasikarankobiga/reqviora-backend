@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Reqviora.Application.Common.Interfaces;
+using Reqviora.Application.Features.AIOrchestration;
 
 namespace Reqviora.Infrastructure.Services;
 
@@ -66,9 +67,14 @@ public sealed class AiJobWorker(
             }
 
             var ai = scope.ServiceProvider.GetRequiredService<IAIService>();
-            var result = await ai.CompleteAsync(job.Prompt, execution.Token);
+            var structured = job.Prompt.StartsWith(BuilderAssistContract.JobPrefix, StringComparison.Ordinal);
+            var result = structured
+                ? await ai.CompleteJsonAsync(
+                    BuilderAssistContract.CreatePrompt(job.Prompt[BuilderAssistContract.JobPrefix.Length..]), execution.Token)
+                : await ai.CompleteAsync(job.Prompt, execution.Token);
             if (result.Length > options.Value.MaxResultCharacters)
                 throw new InvalidDataException("The AI provider result exceeded the configured limit.");
+            if (structured) result = BuilderAssistContract.ValidateAndSerialize(result);
 
             if (await repository.IsCancellationRequestedAsync(job.Id, stoppingToken))
                 await repository.CancelLeasedAsync(job.Id, _leaseOwner, clock.GetUtcNow(), stoppingToken);
@@ -87,7 +93,8 @@ public sealed class AiJobWorker(
         {
             if (!await repository.CancelLeasedAsync(job.Id, _leaseOwner, clock.GetUtcNow(), stoppingToken))
             {
-                var timedOut = exception is OperationCanceledException;
+                var timedOut = exception is OperationCanceledException or
+                    ExternalProviderException { Code: "GEMINI_TIMEOUT" or "AI_TIMEOUT" };
                 var retryDelay = Backoff(job.AttemptCount);
                 var disposition = await repository.FailAsync(
                     job.Id,

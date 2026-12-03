@@ -175,6 +175,30 @@ public sealed class AiJobPersistenceTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Builder_suggestions_are_validated_before_durable_completion(bool valid)
+    {
+        await using var database = await PersistenceDatabase.CreateAsync("sqlite");
+        await using var seed = database.Open();
+        var (owner, project) = await SeedProjectAsync(seed);
+        var job = NewJob(owner.Id, project.Id, "builder-assist");
+        job.Prompt = Reqviora.Application.Features.AIOrchestration.BuilderAssistContract.JobPrefix + "Library";
+        job.MaxAttempts = 1;
+        seed.AiJobs.Add(job);
+        await seed.SaveChangesAsync();
+        var output = valid
+            ? """{"schemaVersion":"1.0","audiences":["Readers"],"roles":[],"features":[],"screens":["Home","Search"],"navigation":[{"from":"Home","to":"Search","trigger":"Search button"}],"nextSteps":[]}"""
+            : """{"schemaVersion":"1.0","audiences":[],"roles":[],"features":[],"screens":[],"navigation":[],"nextSteps":[],"approved":true}""";
+        await using var provider = Provider(database, new FakeAiService(output));
+        Assert.True(await Worker(provider, Now).ProcessOneAsync(default));
+        await using var check = database.Open();
+        var result = await new AiJobRepository(check).GetOwnedAsync(job.Id, owner.Id);
+        Assert.Equal(valid ? AiJobState.Completed : AiJobState.Failed, result!.State);
+        Assert.Equal(valid ? output : null, result.Result);
+    }
+
     [Fact]
     public async Task Worker_honors_cancellation_that_arrives_with_the_provider_result()
     {
