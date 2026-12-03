@@ -1,0 +1,8 @@
+# Account project quota
+- First two owned projects are free. Each additional project can be created as a locked record, then unlocked with the existing verified PayHere entitlement. No price change.
+- GET /api/billing/quota returns projectCount, freeProjectLimit, freeProjectsRemaining, enforcementEnabled.
+- GET /api/projects/{projectId}/billing/access returns projectNumber, free, paid, pending, paymentRequired, enforcementEnabled. Existing owner/member access is checked.
+- With Billing:TwoFreeProjectsEnabled=true, project authoring mutations, project AI submissions, approvals, export and MCP calls are gated by the owner's quota. Reads other than exports and account/project creation and billing remain available. Checkout refuses free projects.
+- Quota is ranked using persisted creation time and project ID, with all current owned projects included. Existing project deletion/transfer is not supported by this design; any future deletion/transfer requires an immutable quota ledger. Concurrent commits may change chronological rank until all creations finish. No production data migration is required.
+- Flag is disabled by default; enable in isolated Development with configured sandbox billing and approved price. Production activation requires enabled non-sandbox billing, existing secure configuration checks, live verification and release approval. Legacy sandbox gate is replaced only while the new flag is enabled.
+- Test both owner and collaborator paths, concurrent creations, checkout, verified callback, refunds/chargeback and all protected routes before activating. No provider secret or price has been added.
