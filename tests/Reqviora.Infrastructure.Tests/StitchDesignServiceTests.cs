@@ -1,0 +1,20 @@
+using System.Text.Json;
+using Reqviora.Infrastructure.Services;
+using Xunit;
+
+namespace Reqviora.Infrastructure.Tests;
+
+public sealed class StitchDesignServiceTests
+{
+    [Fact]
+    public void Extracts_screens_regardless_of_design_system_position()
+    {
+        using var reply = JsonDocument.Parse("""{"structuredContent":{"outputComponents":[{"designSystem":{}},{"design":{"screens":[{"name":"screens/123"}]}},{"text":"candidate"}]}}""");
+        var output = StitchDesignService.Unwrap(reply.RootElement);
+        Assert.Equal("screens/123", Assert.Single(StitchDesignService.ExtractScreens(output)).GetProperty("name").GetString());
+        using var failed = JsonDocument.Parse("""{"isError":true,"structuredContent":{}}""");
+        Assert.Throws<InvalidDataException>(() => StitchDesignService.Unwrap(failed.RootElement));
+        using var empty = JsonDocument.Parse("""{"outputComponents":[{"text":"No screen"}]}""");
+        Assert.Throws<InvalidDataException>(() => StitchDesignService.ExtractScreens(empty.RootElement));
+    }
+}

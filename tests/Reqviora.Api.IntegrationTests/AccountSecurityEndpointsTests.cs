@@ -30,6 +30,21 @@ namespace Reqviora.Api.IntegrationTests;
 public sealed class AccountSecurityEndpointsTests
 {
     [Fact]
+    public async Task Unpublished_policy_cannot_be_accepted()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = factory.AuthenticatedClient();
+        using var list = await client.GetAsync("/api/policies");
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        using var body = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        Assert.Empty(body.RootElement.EnumerateArray());
+        using var decision = await client.PostAsJsonAsync("/api/policies/me", new
+        { key = "terms", version = "1", sha256 = new string('a', 64), accepted = true });
+        Assert.Equal(HttpStatusCode.Conflict, decision.StatusCode);
+    }
+
+    [Fact]
     public async Task PayHere_callback_applies_checkout_orders_once_without_legacy_checkout_enabled()
     {
         var merchantSecret = Guid.NewGuid().ToString("N");
