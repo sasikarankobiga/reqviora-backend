@@ -1377,8 +1377,8 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         using var published = await client.GetAsync("/api/policies");
         published.EnsureSuccessStatusCode();
         using var json = JsonDocument.Parse(await published.Content.ReadAsStringAsync());
-        var policy = Assert.Single(json.RootElement.EnumerateArray()
-            .Where(item => item.GetProperty("key").GetString() == "external-ai"));
+        var policy = Assert.Single(json.RootElement.EnumerateArray(),
+            item => item.GetProperty("key").GetString() == "external-ai");
         using var decision = await client.PostAsJsonAsync("/api/policies/me", new
         {
             key = "external-ai",
