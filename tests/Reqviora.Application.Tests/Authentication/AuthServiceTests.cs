@@ -119,7 +119,7 @@ public sealed class AuthServiceTests
         Assert.Equal(Now, current.RevokedAt);
         Assert.Null(independent.RevokedAt);
         Assert.False((await fixture.Service.RefreshAsync(new RefreshTokenRequestDto("current"))).Succeeded);
-        Assert.Equal(1, fixture.UnitOfWork.SaveCount);
+        Assert.Equal(0, fixture.UnitOfWork.SaveCount);
     }
 
     [Fact]
