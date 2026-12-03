@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Reqviora.Application.Common.Interfaces;
 using Reqviora.Application.Features.AIOrchestration;
@@ -25,6 +26,7 @@ public sealed class AIJobsController(IAIJobQueue jobs, IOptions<AiOptions> optio
         [Required, StringLength(20_000, MinimumLength = 1)] string Context, bool ConsentGranted);
 
     [HttpPost("builder-assist")]
+    [EnableRateLimiting("ai-submit")]
     public Task<IActionResult> CreateBuilderAssist(CreateBuilderAssistJob request,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken cancellationToken)
     {
@@ -38,6 +40,7 @@ public sealed class AIJobsController(IAIJobQueue jobs, IOptions<AiOptions> optio
     }
 
     [HttpPost]
+    [EnableRateLimiting("ai-submit")]
     public async Task<IActionResult> Create(
         CreateAiJob request,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,

@@ -18,7 +18,7 @@ public sealed class StitchController(ReqvioraDbContext db, IConfiguration config
         bool ConfirmExternalProcessing);
 
     [HttpPost("generate")]
-    [EnableRateLimiting("authentication")]
+    [EnableRateLimiting("stitch")]
     public async Task<IActionResult> Generate(Guid projectId, GenerateStitchCandidateRequest request, CancellationToken ct)
     {
         var userId = ProjectApiAccess.RequireUserId(User);
@@ -29,6 +29,9 @@ public sealed class StitchController(ReqvioraDbContext db, IConfiguration config
         try
         {
             var candidate = await stitch.GenerateAsync(request.Prompt, request.DeviceType, ct);
+            await ProjectApiAccess.RequireWriteAsync(db, projectId, userId, ct);
+            if (!await ExternalAiConsent.HasCurrentAsync(db, config, userId, ct))
+                return StatusCode(403, new { code = "external_processing_consent_required" });
             return Ok(new { provider = "stitch", status = "candidate", requiresUserConfirmation = true,
                 candidate.ProviderProjectId, candidate.Screens });
         }

@@ -31,9 +31,21 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
         options.KnownProxies.Add(address);
     }
 });
+var aiRequestsPerMinute = builder.Configuration.GetValue("RateLimiting:AiRequestsPerMinute", 10);
+var stitchRequestsPerMinute = builder.Configuration.GetValue("RateLimiting:StitchRequestsPerMinute", 6);
+if (aiRequestsPerMinute is < 1 or > 120 || stitchRequestsPerMinute is < 1 or > 120)
+    throw new InvalidOperationException("AI and Stitch request limits must be between 1 and 120 per minute.");
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = (context, _) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+            context.HttpContext.Response.Headers["Retry-After"] =
+                Math.Max(1, Math.Ceiling(retryAfter.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return ValueTask.CompletedTask;
+    };
     static string Partition(HttpContext context) =>
         context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { Length: > 0 } userId
             ? $"user:{userId}"
@@ -60,10 +72,17 @@ builder.Services.AddRateLimiter(options =>
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
             }));
+    options.AddPolicy("ai-submit", context =>
+        RateLimitPartition.GetFixedWindowLimiter(Partition(context), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = aiRequestsPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
     options.AddPolicy("stitch", context =>
         RateLimitPartition.GetFixedWindowLimiter(Partition(context), _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 6,
+            PermitLimit = stitchRequestsPerMinute,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));

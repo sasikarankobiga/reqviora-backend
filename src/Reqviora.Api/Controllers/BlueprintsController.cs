@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Reqviora.Api.Features.ProjectWorkflow;
@@ -126,6 +127,7 @@ public sealed class BlueprintsController(ReqvioraDbContext db, ProjectDraftServi
     public sealed record GenerateBlueprintRequest(string[] RequirementIds, Guid? ExpectedConcurrencyToken);
 
     [HttpPost("generate")]
+    [EnableRateLimiting("ai-submit")]
     [ProducesResponseType<ProjectDraftResponse>(StatusCodes.Status200OK)]
     public async Task<ActionResult<ProjectDraftResponse>> Generate(
         Guid projectId, GenerateBlueprintRequest request,

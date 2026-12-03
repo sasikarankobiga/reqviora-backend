@@ -3,6 +3,7 @@ using System.Text.Json;
 using Reqviora.Application.Features.RequirementReview;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Reqviora.Api.Features.ProjectWorkflow;
@@ -61,6 +62,7 @@ public sealed class InputIntelligenceController(
         DateTimeOffset? ReviewedAt);
 
     [HttpPost("requirements/extract")]
+    [EnableRateLimiting("ai-submit")]
     public async Task<IActionResult> ExtractRequirements(
         Guid projectId,
         ExtractRequirementsRequest body,
@@ -113,6 +115,7 @@ public sealed class InputIntelligenceController(
     }
 
     [HttpPost("voice/transcribe")]
+    [EnableRateLimiting("ai-submit")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(26_214_400)]
     public async Task<IActionResult> Transcribe(

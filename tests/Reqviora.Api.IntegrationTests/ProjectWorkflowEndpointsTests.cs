@@ -325,6 +325,51 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Ai_submission_limit_is_shared_per_account_and_does_not_block_job_recovery()
+    {
+        using var factory = new WorkflowApiFactory(enableAiForTest: true, aiRequestsPerMinute: 1);
+        using var owner = CreateClient(factory.Owner, factory);
+        using var outsider = CreateClient(factory.OtherUser, factory);
+        await DecideExternalAiPolicyAsync(owner, true);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/ai/jobs")
+        {
+            Content = JsonContent.Create(new { projectId = factory.Project.Id, prompt = "Generate" })
+        };
+        request.Headers.Add("Idempotency-Key", "rate-limit-test");
+        using var submitted = await owner.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Accepted, submitted.StatusCode);
+        var receipt = await submitted.Content.ReadFromJsonAsync<AiJobCreatedPayload>();
+        Assert.NotNull(receipt);
+
+        using var builder = new HttpRequestMessage(HttpMethod.Post, "/api/ai/jobs/builder-assist")
+        {
+            Content = JsonContent.Create(new { projectId = factory.Project.Id, context = "Generate", consentGranted = true })
+        };
+        builder.Headers.Add("Idempotency-Key", "rate-limit-builder");
+        using var rejected = await owner.SendAsync(builder);
+        Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+        Assert.NotNull(rejected.Headers.RetryAfter);
+
+        var root = $"/api/projects/{factory.Project.Id}/input-intelligence";
+        using var extraction = await owner.PostAsJsonAsync(root + "/requirements/extract",
+            new { languageCode = "en", inputText = "test", evidence = Array.Empty<object>(), consentGranted = true });
+        Assert.Equal(HttpStatusCode.TooManyRequests, extraction.StatusCode);
+        using var form = VoiceForm(consent: true);
+        using var voice = await owner.PostAsync(root + "/voice/transcribe", form);
+        Assert.Equal(HttpStatusCode.TooManyRequests, voice.StatusCode);
+        Assert.Equal(0, factory.Storage.Saves);
+
+        using var independent = await outsider.PostAsJsonAsync("/api/ai/jobs",
+            new { projectId = factory.Project.Id, prompt = "Different account" });
+        Assert.Equal(HttpStatusCode.BadRequest, independent.StatusCode);
+
+        using var status = await owner.GetAsync($"/api/ai/jobs/{receipt.Id}");
+        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+        using var cancel = await owner.PostAsync($"/api/ai/jobs/{receipt.Id}/cancel", null);
+        Assert.Equal(HttpStatusCode.Accepted, cancel.StatusCode);
+    }
+
+    [Fact]
     public async Task Voice_transcription_requires_explicit_consent_before_provider_availability()
     {
         using var client = CreateClient(_factory.Owner);
@@ -1557,12 +1602,15 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
 
         private readonly bool _enableAiForTest;
         private readonly bool _enableOcrForTest;
+        private readonly int _aiRequestsPerMinute;
         public TestCandidateStore CandidateStore { get; } = new();
 
-        public WorkflowApiFactory(bool enableAiForTest = false, bool enableOcrForTest = false)
+        public WorkflowApiFactory(bool enableAiForTest = false, bool enableOcrForTest = false,
+            int aiRequestsPerMinute = 10)
         {
             _enableAiForTest = enableAiForTest;
             _enableOcrForTest = enableOcrForTest;
+            _aiRequestsPerMinute = aiRequestsPerMinute;
             Workspace = new Workspace { Name = "Owner workspace", OwnerUserId = Owner.Id };
             Project = new Project
             {
@@ -1585,6 +1633,8 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         {
             builder.UseSetting("ConnectionStrings:ReqvioraDatabase", "Host=localhost;Database=unused");
             builder.UseSetting("Jwt:Key", "workflow-test-signing-key-at-least-32-characters");
+            builder.UseSetting("RateLimiting:AiRequestsPerMinute",
+                _aiRequestsPerMinute.ToString(System.Globalization.CultureInfo.InvariantCulture));
             builder.UseSetting("Policies:external-ai:Published", "true");
             builder.UseSetting("Policies:external-ai:Version", "fixture-v1");
             builder.UseSetting("Policies:external-ai:Text", "Synthetic provider consent for isolated integration tests only.");
