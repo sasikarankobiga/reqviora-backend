@@ -19,7 +19,7 @@ public sealed class StitchDesignsController(ReqvioraDbContext db, StitchDesignSe
     ProjectDraftService drafts, IConfiguration config) : ControllerBase
 {
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
-    public sealed record GenerateRequest([Required, StringLength(8000)] string Prompt,
+    public sealed record StitchDesignGenerateRequest([Required, StringLength(8000)] string Prompt,
         string DeviceType, bool ConsentGranted);
     public sealed record RegenerateRequest([Required, StringLength(2048)] string DesignRef,
         [Required, StringLength(8000)] string Prompt, string DeviceType, bool ConsentGranted);
@@ -27,20 +27,16 @@ public sealed class StitchDesignsController(ReqvioraDbContext db, StitchDesignSe
     public sealed record ImportRequest([Required, StringLength(2048)] string DesignRef, Guid ExpectedConcurrencyToken);
 
     [HttpPost("generate")]
-    public Task<ActionResult<StitchScreen[]>> Generate(Guid projectId, GenerateRequest request, CancellationToken ct) =>
-        UseAsync(projectId, token =>
-        {
-            Validate(request.Prompt, request.DeviceType, request.ConsentGranted);
-            return designs.GenerateAsync(projectId, request.Prompt, request.DeviceType, token);
-        }, ct);
+    public Task<ActionResult<StitchScreen[]>> Generate(Guid projectId, StitchDesignGenerateRequest request, CancellationToken ct) =>
+        UseAsync(projectId,
+            token => designs.GenerateAsync(projectId, request.Prompt, request.DeviceType, token), ct,
+            () => Validate(request.Prompt, request.DeviceType, request.ConsentGranted));
 
     [HttpPost("regenerate")]
     public Task<ActionResult<StitchScreen[]>> Regenerate(Guid projectId, RegenerateRequest request, CancellationToken ct) =>
-        UseAsync(projectId, token =>
-        {
-            Validate(request.Prompt, request.DeviceType, request.ConsentGranted);
-            return designs.RegenerateAsync(projectId, request.DesignRef, request.Prompt, request.DeviceType, token);
-        }, ct);
+        UseAsync(projectId,
+            token => designs.RegenerateAsync(projectId, request.DesignRef, request.Prompt, request.DeviceType, token), ct,
+            () => Validate(request.Prompt, request.DeviceType, request.ConsentGranted));
 
     [HttpPost("retrieve")]
     public Task<ActionResult<StitchScreen>> Retrieve(Guid projectId, DesignRequest request, CancellationToken ct) =>
@@ -78,10 +74,12 @@ public sealed class StitchDesignsController(ReqvioraDbContext db, StitchDesignSe
             return ProjectApiAccess.ToResponse(saved);
         }, ct);
 
-    private async Task<ActionResult<T>> UseAsync<T>(Guid projectId, Func<CancellationToken, Task<T>> operation, CancellationToken ct)
+    private async Task<ActionResult<T>> UseAsync<T>(Guid projectId, Func<CancellationToken, Task<T>> operation,
+        CancellationToken ct, Action? validate = null)
     {
         var userId = ProjectApiAccess.RequireUserId(User);
         await ProjectApiAccess.RequireWriteAsync(db, projectId, userId, ct);
+        validate?.Invoke();
         if (!await ExternalAiConsent.HasCurrentAsync(db, config, userId, ct))
             return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
         try
