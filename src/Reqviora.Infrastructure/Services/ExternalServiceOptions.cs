@@ -39,6 +39,9 @@ public sealed class AiOptions
     public const string SectionName = "AI";
     public bool Enabled { get; set; }
     public string Provider { get; set; } = "OpenAICompatible";
+    public string GeminiApiKey { get; set; } = "";
+    public string GeminiModel { get; set; } = "";
+    public bool UsesGemini => string.Equals(Provider, "Gemini", StringComparison.OrdinalIgnoreCase);
     public string Endpoint { get; set; } = "https://api.openai.com/v1/";
     public string ApiKey { get; set; } = "";
     public string Model { get; set; } = "gpt-5-mini";

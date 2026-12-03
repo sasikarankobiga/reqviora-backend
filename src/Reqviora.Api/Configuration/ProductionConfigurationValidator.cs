@@ -1,3 +1,5 @@
+using Reqviora.Infrastructure.Services;
+
 namespace Reqviora.Api.Configuration;
 
 public static class ProductionConfigurationValidator
@@ -101,12 +103,19 @@ public static class ProductionConfigurationValidator
 
         if (configuration.GetValue<bool>("AI:Enabled"))
         {
-            RequireSecureUrl(configuration["AI:Endpoint"], "AI:Endpoint");
-            Require(!string.IsNullOrWhiteSpace(configuration["AI:ApiKey"]),
-                "AI:Enabled requires a secret-backed API key after G0-07 approval.");
-            Require(!string.IsNullOrWhiteSpace(configuration["AI:Model"]) &&
-                    !string.IsNullOrWhiteSpace(configuration["AI:TranscriptionModel"]),
-                "AI completion and transcription models are required.");
+            var ai = configuration.GetSection(AiOptions.SectionName).Get<AiOptions>() ?? new();
+            if (ai.UsesGemini)
+                Require(GeminiAiService.IsConfigured(ai), "Gemini requires a secret-backed key and a valid model ID.");
+            else
+                Require(!string.IsNullOrWhiteSpace(configuration["AI:ApiKey"]) &&
+                        !string.IsNullOrWhiteSpace(configuration["AI:Model"]),
+                    "AI completion requires a secret-backed key and a model.");
+            if (!ai.UsesGemini || !string.IsNullOrWhiteSpace(ai.ApiKey))
+            {
+                RequireSecureUrl(configuration["AI:Endpoint"], "AI:Endpoint");
+                Require(!string.IsNullOrWhiteSpace(configuration["AI:TranscriptionModel"]),
+                    "A transcription model is required when the transcription key is configured.");
+            }
             Require(configuration.GetValue<int>("AI:TimeoutSeconds") is >= 10 and <= 600,
                 "AI:TimeoutSeconds must be between 10 and 600.");
             Require(configuration.GetValue<int>("AI:MaxAttempts") is >= 1 and <= 5,

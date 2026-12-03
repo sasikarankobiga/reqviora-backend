@@ -68,3 +68,10 @@ For LAN use, allow inbound TCP 5266 in Windows Firewall only on the intended pri
 - Development readiness: **8/10**. The local build, provider-independent tests, contracts and security regressions are green.
 - Production readiness: **5/10**. Native database, Docker, live provider, legal-policy, full browser E2E and exact-commit CI evidence remain outstanding.
 - Release decision: **NO-GO for production** until the blockers above are closed. The branch is suitable for continued V10/V11 development integration.
+
+## Follow-up verification
+
+- GitHub Actions run 47037179980 passed native database tests, the PostgreSQL backup/restore drill, contract suites, the container build, Compose validation and the secret scan for `c417504`.
+- `0cbe012` added `GET /api/auth/browser/csrf` so an allowed dashboard origin can restore its session on a same-site HTTPS deployment. The V10 browser client still needs to adopt the browser endpoints.
+- Gemini is available as an opt-in native completion transport. Local HTTP-double tests cover JSON mode, quota retries, blocked and incomplete output, and invalid configuration. Live provider acceptance remains outstanding.
+- The complete V10-to-Blueprint mapping, dedicated OTP challenge contract, refresh-token family reuse handling, Stitch integration and backend policy/consent records remain open. See the integration guide for the browser contract that is implemented.
