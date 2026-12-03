@@ -63,6 +63,7 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
+    options.OperationFilter<Reqviora.Api.Features.Authentication.BrowserAuthOpenApiFilter>();
     options.SwaggerDoc("v1", new OpenApiInfo
     {
         Title = "REQVIORA API",

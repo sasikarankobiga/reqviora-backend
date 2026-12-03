@@ -59,12 +59,24 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
     [AllowAnonymous]
     [HttpPost("browser/login")]
     [ProducesResponseType<BrowserAuthResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> BrowserLogin(LoginRequestDto request, CancellationToken cancellationToken)
     {
         request = WithRequestContext(request);
         var result = await authService.LoginAsync(request, cancellationToken);
         if (!result.Succeeded)
-            return Problem(title: result.Error, statusCode: StatusCodes.Status401Unauthorized);
+            return Problem(title: result.Error, statusCode: StatusCodes.Status401Unauthorized,
+                extensions: new Dictionary<string, object?>
+                {
+                    ["code"] = result.Error switch
+                    {
+                        "One-time password required." => "second_factor_required",
+                        "Email verification required." => "email_verification_required",
+                        _ => "invalid_credentials"
+                    }
+                });
 
         return Ok(SetBrowserCookies(result.Value!));
     }
@@ -72,6 +84,9 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
     [AllowAnonymous]
     [HttpPost("browser/refresh")]
     [ProducesResponseType<BrowserAuthResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> BrowserRefresh(CancellationToken cancellationToken)
     {
         if (!HasValidCsrf() || !Request.Cookies.TryGetValue(RefreshCookie, out var refreshToken) ||
@@ -90,6 +105,8 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
     [AllowAnonymous]
     [HttpGet("browser/csrf")]
     [ProducesResponseType<BrowserCsrfResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public IActionResult BrowserCsrf()
     {
         if (!Request.Cookies.TryGetValue(RefreshCookie, out var refreshToken) ||
@@ -103,6 +120,8 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
     [AllowAnonymous]
     [HttpPost("browser/logout")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> BrowserLogout(CancellationToken cancellationToken)
     {
         if (!HasValidCsrf()) return Unauthorized();

@@ -2,9 +2,22 @@
 
 ## Secure browser session contract
 
-Browser clients use `POST /api/auth/browser/login` with the same password/OTP body as the Flutter login flow. A successful response contains the short-lived access token and `csrfToken`. The server writes the refresh and CSRF cookies as `Secure; HttpOnly; SameSite=Lax; Path=/`.
+Use HTTPS on the same site for the dashboard and API, for example `https://app.example.com` and `https://api.example.com`. List the dashboard's exact origin in `Cors:AllowedOrigins`. Send `credentials: 'include'` on all four browser endpoints. All responses use `Cache-Control: no-store`.
 
-For `POST /api/auth/browser/refresh` and `POST /api/auth/browser/logout`, send cookies with credentials and use the returned `csrfToken` in the `X-CSRF-Token` header. Refresh rotates both cookies and returns the replacement CSRF token. After a page reload, call `GET /api/auth/browser/csrf` with credentials to recover `csrfToken`, then refresh to restore access. The API and dashboard must be served over HTTPS on the same site because of `SameSite=Lax`. List each separate dashboard origin explicitly in `Cors:AllowedOrigins`.
+| Method and route | Request | Success | Errors |
+| --- | --- | --- | --- |
+| `POST /api/auth/browser/login` | JSON `{email,password,deviceId?,otpCode?}`. Reuse the same `deviceId` on the second-factor request. | `200 BrowserAuthResponseDto` and two cookies | `400` validation, `401` login problem, `429` rate limit |
+| `GET /api/auth/browser/csrf` | Both cookies | `200 {csrfToken}` | `401` cookies missing or malformed, `429` rate limit |
+| `POST /api/auth/browser/refresh` | Both cookies and `X-CSRF-Token`. No request body. | `200 BrowserAuthResponseDto` and two replacement cookies | `401` invalid CSRF or session, `409` concurrent rotation conflict, `429` rate limit |
+| `POST /api/auth/browser/logout` | CSRF cookie and `X-CSRF-Token`. The refresh cookie identifies the session to revoke. No request body. | `204` and both cookies cleared | `401` invalid CSRF, `429` rate limit |
+
+`BrowserAuthResponseDto` has exactly `userId`, `email`, `displayName`, `accessToken`, `accessTokenExpiresAt`, `csrfToken`, and `tokenType`. Hold the access token and CSRF proof in memory. The default access lifetime is 15 minutes. The server sets `__Host-reqviora.refresh` and `__Host-reqviora.csrf` as host-only `Secure; HttpOnly; SameSite=Lax; Path=/` cookies with the refresh expiry.
+
+Browser login returns an RFC 9457 problem with `code` on 401. For `second_factor_required`, submit the same email, password, and device identifier with the current code. Use the emailed six digits for ordinary users and the authenticator or recovery code for administrators. This response can also indicate an invalid code or unavailable email delivery. For `email_verification_required`, direct the user to verification. For `invalid_credentials`, return to sign-in. This flow uses the existing password-plus-code retry. A separate challenge ID is not part of this contract.
+
+After reload, get the CSRF proof, then refresh and replace the in-memory access token and proof. Recovery of CSRF proof alone does not authenticate the session. Serialize refresh across tabs where possible. On a 409, recover from the current cookie state with a fresh CSRF read instead of resending an old cookie and proof. Replaying an unexpired, rotated refresh credential revokes its replacement chain. An invalid refresh credential clears the cookies after successful CSRF validation. Other device sessions remain active. Administrator refresh requires a new MFA sign-in under the current backend policy.
+
+Send `Authorization: Bearer <accessToken>` to protected API routes. Self-service session metadata and revocation are under `/api/account-security/sessions`.
 
 ## Runtime endpoints
 

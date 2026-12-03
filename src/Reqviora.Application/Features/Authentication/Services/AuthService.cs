@@ -88,9 +88,16 @@ public sealed class AuthService(
         var tokenHash = tokens.HashRefreshToken(request.RefreshToken);
         var existingToken = await users.GetRefreshTokenByHashAsync(tokenHash, cancellationToken);
         var now = timeProvider.GetUtcNow();
-        if (existingToken is null || !existingToken.IsActive(now) || !existingToken.User.EmailVerified ||
+        if (existingToken is null || existingToken.ExpiresAt <= now || !existingToken.User.EmailVerified ||
             existingToken.User.IsDisabled)
             return Result<AuthResponseDto>.Failure("Invalid or expired refresh token.");
+
+        if (existingToken.RevokedAt is not null)
+        {
+            if (existingToken.ReplacedByTokenHash is { } successor)
+                await users.RevokeRefreshSessionAsync(existingToken.UserId, successor, now, cancellationToken);
+            return Result<AuthResponseDto>.Failure("Invalid or expired refresh token.");
+        }
 
         // Existing refresh tokens do not record MFA provenance. Require a new MFA login for administrators.
         if (await loginSecurity.IsAdminAsync(existingToken.User, cancellationToken))
@@ -114,11 +121,8 @@ public sealed class AuthService(
         var tokenHash = tokens.HashRefreshToken(request.RefreshToken);
         var existingToken = await users.GetRefreshTokenByHashAsync(tokenHash, cancellationToken);
         var now = timeProvider.GetUtcNow();
-        if (existingToken is not null && existingToken.IsActive(now))
-        {
-            existingToken.RevokedAt = now;
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-        }
+        if (existingToken is not null && existingToken.ExpiresAt > now)
+            await users.RevokeRefreshSessionAsync(existingToken.UserId, tokenHash, now, cancellationToken);
 
         return Result.Success();
     }

@@ -22,6 +22,25 @@ public sealed class UserRepository(ReqvioraDbContext dbContext) : IUserRepositor
             .Include(token => token.User)
             .SingleOrDefaultAsync(token => token.TokenHash == tokenHash, cancellationToken);
 
+    public async Task RevokeRefreshSessionAsync(Guid userId, string tokenHash, DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        string? current = tokenHash;
+        while (current is not null && visited.Add(current))
+        {
+            var row = dbContext.RefreshTokens.Where(token => token.UserId == userId && token.TokenHash == current);
+            // Rotation updates the predecessor and inserts its successor in one save. If rotation wins
+            // this conditional write, read the newly committed successor and continue down the chain.
+            var revoked = await row.Where(token => token.RevokedAt == null)
+                .ExecuteUpdateAsync(update => update.SetProperty(token => token.RevokedAt, now), cancellationToken);
+            if (revoked == 1)
+                return;
+
+            current = await row.Select(token => token.ReplacedByTokenHash).SingleOrDefaultAsync(cancellationToken);
+        }
+    }
+
     public async Task<bool> TryCreateAsync(User user, CancellationToken cancellationToken = default)
     {
         dbContext.Users.Add(user);
