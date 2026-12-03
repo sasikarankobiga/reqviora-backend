@@ -22,6 +22,7 @@ public sealed class AccountActionToken : BaseEntity
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? ConsumedAt { get; set; }
+    public int AttemptCount { get; set; }
     public User User { get; set; } = null!;
 
     public bool IsActive(DateTimeOffset now) => ConsumedAt is null && ExpiresAt > now;

@@ -68,6 +68,12 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("AttemptCount")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<DateTimeOffset?>("ConsumedAt")
                         .IsConcurrencyToken()
                         .HasColumnType("datetimeoffset");
@@ -82,8 +88,8 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasColumnType("int");
 
                     b.Property<string>("TargetValue")
-                        .HasMaxLength(320)
-                        .HasColumnType("nvarchar(320)");
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("TokenHash")
                         .IsRequired()

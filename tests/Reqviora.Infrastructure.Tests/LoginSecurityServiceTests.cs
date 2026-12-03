@@ -37,7 +37,7 @@ public sealed class LoginSecurityServiceTests
     }
 
     [Fact]
-    public async Task Known_device_is_allowed_but_new_device_requires_otp_after_enrollment()
+    public async Task Ordinary_and_mfa_users_require_otp_on_every_interactive_login()
     {
         await using var database = await PersistenceDatabase.CreateAsync("sqlite");
         await using var db = database.Open();
@@ -56,7 +56,7 @@ public sealed class LoginSecurityServiceTests
         await db.SaveChangesAsync();
         var service = Create(db, protection);
 
-        Assert.False(await service.RequiresOtpAsync(user, "127.0.0.1", "known-device", default));
+        Assert.True(await service.RequiresOtpAsync(user, "127.0.0.1", "known-device", default));
         Assert.True(await service.RequiresOtpAsync(user, "127.0.0.1", "new-device", default));
     }
 
@@ -121,7 +121,10 @@ public sealed class LoginSecurityServiceTests
         await db.SaveChangesAsync();
         var clock = new FixedClock(DateTimeOffset.FromUnixTimeSeconds(59));
         var service = new LoginSecurityService(db, protection,
-            new ConfigurationBuilder().Build(), clock);
+            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:AdminEmails:0"] = user.Email
+            }).Build(), clock);
         // RFC 6238 SHA-1 test vector truncated to six digits.
         Assert.True(await service.VerifyLoginOtpAsync(user, "local", "device", "287082", default));
         Assert.False(await service.VerifyLoginOtpAsync(user, "local", "device", "287082", default));

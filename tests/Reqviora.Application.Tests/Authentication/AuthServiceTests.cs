@@ -137,6 +137,7 @@ public sealed class AuthServiceTests
                 Repository,
                 new FakeTokenService(),
                 PasswordHasher,
+                new FakeLoginSecurity(),
                 UnitOfWork,
                 new FixedTimeProvider(Now));
         }
@@ -154,6 +155,18 @@ public sealed class AuthServiceTests
             Repository.Users.Add(user);
             return user;
         }
+    }
+
+    private sealed class FakeLoginSecurity : ILoginSecurityService
+    {
+        public Task<bool> RequiresOtpAsync(User user, string ipAddress, string deviceId,
+            CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task<bool> VerifyLoginOtpAsync(User user, string ipAddress, string deviceId, string? code,
+            CancellationToken cancellationToken) => Task.FromResult(false);
+        public bool ValidateOtp(User user, string code) => false;
+        public Task<bool> IsAdminAsync(User user, CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task RecordAsync(User? user, string normalizedEmail, string ipAddress, string deviceId, bool succeeded,
+            bool otpRequired, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class FakeUserRepository : IUserRepository

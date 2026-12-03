@@ -169,7 +169,8 @@ public class ReqvioraDbContext : DbContext
             entity.HasIndex(token => token.TokenHash).IsUnique();
             entity.HasIndex(token => new { token.UserId, token.Purpose, token.ExpiresAt });
             entity.Property(token => token.TokenHash).HasMaxLength(64).IsRequired();
-            entity.Property(token => token.TargetValue).HasMaxLength(320);
+            entity.Property(token => token.TargetValue).HasMaxLength(1000);
+            entity.Property(token => token.AttemptCount).HasDefaultValue(0).IsConcurrencyToken();
             entity.Property(token => token.ConsumedAt).IsConcurrencyToken();
             entity.HasOne(token => token.User)
                 .WithMany()

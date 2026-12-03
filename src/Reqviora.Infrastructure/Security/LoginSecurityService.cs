@@ -29,26 +29,14 @@ public sealed class LoginSecurityService(
         (user.RoleId.HasValue && await db.Roles.AnyAsync(role => role.Id == user.RoleId.Value &&
             (role.Name.ToUpper() == "ADMIN" || role.Name.ToUpper() == "ADMINISTRATOR"), cancellationToken));
 
-    public async Task<bool> RequiresOtpAsync(User user, string ipAddress, string deviceId, CancellationToken cancellationToken)
-    {
-        var admin = await IsAdminAsync(user, cancellationToken);
-        var since = clock.GetUtcNow().AddMinutes(-30);
-        var failureTimes = await db.LoginAudits.AsNoTracking()
-            .Where(x => x.UserId == user.Id && !x.Succeeded)
-            .Select(x => x.OccurredAt)
-            .ToArrayAsync(cancellationToken);
-        var failures = failureTimes.Count(occurredAt => occurredAt >= since);
-        var known = await db.LoginAudits.AnyAsync(x => x.UserId == user.Id && x.Succeeded &&
-            x.IpAddress == ipAddress && x.DeviceId == deviceId, cancellationToken);
-        var hasHistory = await db.LoginAudits.AnyAsync(x => x.UserId == user.Id && x.Succeeded, cancellationToken);
-        return admin || failures >= 3 || (hasHistory && !known);
-    }
+    public Task<bool> RequiresOtpAsync(User user, string ipAddress, string deviceId,
+        CancellationToken cancellationToken) => Task.FromResult(true);
 
     public async Task<bool> VerifyLoginOtpAsync(User user, string ipAddress, string deviceId, string? code,
         CancellationToken cancellationToken)
     {
         // Admins never fall back to email OTP, including accounts awaiting enrollment.
-        if (await IsAdminAsync(user, cancellationToken) || user.MfaEnabled)
+        if (await IsAdminAsync(user, cancellationToken))
         {
             if (!user.MfaEnabled || string.IsNullOrWhiteSpace(user.MfaSecretProtected) || string.IsNullOrWhiteSpace(code))
                 return false;
@@ -89,36 +77,62 @@ public sealed class LoginSecurityService(
         var challenges = await db.AccountActionTokens.AsNoTracking().Where(x => x.UserId == user.Id &&
             x.Purpose == AccountActionPurpose.SuspiciousLogin).ToListAsync(cancellationToken);
         AccountActionToken? active = null;
-        string? expectedCode = null;
+        LoginOtpVerifier? verifier = null;
         foreach (var item in challenges.Where(x => x.IsActive(time)).OrderByDescending(x => x.CreatedAt))
         {
             if (item.TargetValue is null) continue;
             try
             {
-                var payload = _loginProtector.Unprotect(item.TargetValue);
-                if (!payload.StartsWith(binding + ":", StringComparison.Ordinal)) continue;
+                var payload = JsonSerializer.Deserialize<LoginOtpVerifier>(_loginProtector.Unprotect(item.TargetValue));
+                if (payload is null || payload.Binding != binding) continue;
                 active = item;
-                expectedCode = payload[(binding.Length + 1)..];
+                verifier = payload;
                 break;
             }
-            catch (CryptographicException) { /* Unreadable challenge cannot authorize login. */ }
+            catch (Exception exception) when (exception is CryptographicException or JsonException)
+            { /* Unreadable challenge cannot authorize login. */ }
         }
         if (!string.IsNullOrWhiteSpace(code))
         {
-            if (active is null || expectedCode is null) return false;
-            // One attempt per challenge; conditional update prevents concurrent replay.
-            var consumed = await db.AccountActionTokens.Where(x => x.Id == active.Id && x.ConsumedAt == null)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ConsumedAt, (DateTimeOffset?)time), cancellationToken);
-            return consumed == 1 && code.Length == 6 && code.All(char.IsAsciiDigit) &&
-                CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expectedCode), Encoding.ASCII.GetBytes(code));
+            if (active is null || verifier is null || active.AttemptCount >= 5 ||
+                code.Length != 6 || !code.All(char.IsAsciiDigit)) return false;
+            var supplied = ComputeVerifier(verifier.Key, code);
+            var correct = CryptographicOperations.FixedTimeEquals(
+                Convert.FromHexString(verifier.CodeHash), Convert.FromHexString(supplied));
+            if (correct)
+            {
+                // Conditional consumption makes successful verification single-use under concurrency.
+                var consumed = await db.AccountActionTokens.Where(x => x.Id == active.Id && x.ConsumedAt == null &&
+                        x.AttemptCount < 5)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ConsumedAt, (DateTimeOffset?)time),
+                        cancellationToken);
+                return consumed == 1;
+            }
+
+            // Count failed attempts atomically. The fifth failure also closes the challenge.
+            await db.AccountActionTokens.Where(x => x.Id == active.Id && x.ConsumedAt == null && x.AttemptCount < 5)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(x => x.AttemptCount, x => x.AttemptCount + 1)
+                    .SetProperty(x => x.ConsumedAt, x => x.AttemptCount + 1 >= 5 ? time : x.ConsumedAt),
+                    cancellationToken);
+            return false;
         }
-        if (active is not null || challenges.Count(x => x.CreatedAt >= time.AddMinutes(-15)) >= 5) return false;
+        // A password retry is the resend request. Keep the current challenge during the 60-second cooldown,
+        // then invalidate it before creating a replacement so an emailed code can never be replayed.
+        if (active is not null && active.CreatedAt > time.AddSeconds(-60)) return false;
+        if (challenges.Count(x => x.CreatedAt >= time.AddMinutes(-15)) >= 5) return false;
+        if (active is not null)
+            await db.AccountActionTokens.Where(x => x.Id == active.Id && x.ConsumedAt == null)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ConsumedAt, (DateTimeOffset?)time),
+                    cancellationToken);
         var otp = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+        var verifierKey = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var challenge = new AccountActionToken
         {
             UserId = user.Id, Purpose = AccountActionPurpose.SuspiciousLogin,
             TokenHash = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)),
-            TargetValue = _loginProtector.Protect(binding + ":" + otp),
+            TargetValue = _loginProtector.Protect(JsonSerializer.Serialize(
+                new LoginOtpVerifier(binding, verifierKey, ComputeVerifier(verifierKey, otp)))),
             CreatedAt = time, ExpiresAt = time.AddMinutes(5)
         };
         db.AccountActionTokens.Add(challenge);
@@ -127,13 +141,18 @@ public sealed class LoginSecurityService(
         {
             await email.SendAsync(user.Email, "REQVIORA login verification", otp, cancellationToken);
         }
-        catch (Exception exception) when (exception is InvalidOperationException or SmtpException)
+        catch (Exception exception) when (exception is EmailDeliveryException or InvalidOperationException or SmtpException)
         {
             challenge.ConsumedAt = clock.GetUtcNow();
             await db.SaveChangesAsync(cancellationToken);
         }
         return false; // A code must be submitted with the password in a separate request.
     }
+
+    private static string ComputeVerifier(string key, string code) => Convert.ToHexStringLower(
+        HMACSHA256.HashData(Convert.FromHexString(key), Encoding.ASCII.GetBytes(code)));
+
+    private sealed record LoginOtpVerifier(string Binding, string Key, string CodeHash);
 
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 

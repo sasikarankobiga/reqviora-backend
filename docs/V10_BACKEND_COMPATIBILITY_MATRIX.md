@@ -11,15 +11,16 @@ Status meanings: **Implemented** is present and compatible; **Partial** needs th
 | V10 screen or feature | Expected operation | Backend endpoint / DTO contract | Auth | Persistence | Baseline status | Required backend change | Test status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Registration | Create an unverified user and send verification | `POST /api/auth/register`; email, password, displayName; registration result | Anonymous | User + single-use action token | Implemented | None | Existing integration coverage |
-| Login | Issue access/refresh credentials; enforce verification, lockout and MFA | `POST /api/auth/login`; login request/result | Anonymous | Refresh token + login audit | Implemented | None | Existing integration coverage |
+| Login | Validate password, then require OTP before issuing credentials | `POST /api/auth/login`; first valid ordinary-user call sends email OTP and returns 401; repeat with `otpCode` | Anonymous | Protected login challenge + attempt count + refresh token + login audit | Implemented | Ordinary users always require email OTP; administrators retain TOTP/recovery MFA | Expiry, resend invalidation/cooldown, five-attempt lockout, replay, concurrency and delivery-failure coverage |
 | Refresh/logout | Rotate or revoke refresh tokens | `POST /api/auth/refresh`, `POST /api/auth/logout` | Refresh credential / bearer | Refresh-token family | Implemented | None | Existing integration coverage |
+| Secure browser session | Keep rotating refresh credentials outside JavaScript and require CSRF proof | `POST /api/auth/browser/{login,refresh,logout}`; browser response omits refresh token | Anonymous bootstrap; HttpOnly cookie + `X-CSRF-Token` for refresh/logout | Refresh-token family + secure cookies | Implemented | Serve over HTTPS and send credentialed requests only from configured origins | Cookie flags, token non-disclosure, rotation, CSRF and exact-origin CORS coverage |
 | Email verification | Request, resend and confirm | `/api/account-security/email-verification/{request,resend,confirm}` | Mixed by operation | Action token | Implemented | None | Existing integration coverage |
 | Password recovery/change | Forgot, reset, authenticated change | `/api/account-security/password/{forgot,reset,change}` | Mixed by operation | Password hash, session version, token | Implemented | None | Existing integration coverage |
 | Email change | Request and confirm new email | `/api/account-security/email-change/{request,confirm}` | Bearer / token | Action token + normalized email | Implemented | None | Existing integration coverage |
 | MFA | Provision/verify user MFA | `POST /api/security/mfa/{provision,verify}` | Bearer | Protected secret and recovery hashes | Implemented | None | Existing integration coverage |
-| Current profile | Read identity and optional V10 avatar | `GET /api/users/me`; `UserProfileDto` | Bearer | User | Partial | Add nullable `avatarUrl` | New tests required |
+| Current profile | Read identity and optional V10 avatar | `GET /api/users/me`; `UserProfileDto` | Bearer | User | Implemented | None | Integration coverage |
 | Display name | Change only the caller's display name | `PATCH /api/users/me/profile`; `{displayName}` | Bearer | User | Implemented | Preserve response compatibility | Existing endpoint; regression required |
-| Profile image | Upload/replace, view and remove private avatar | `POST|GET|DELETE /api/users/me/profile-image` | Bearer | User storage path/media type + private storage | Missing | Implement secure lifecycle, migrations and signed/fallback URL | New tests required |
+| Profile image | Upload/replace, view and remove private avatar | `POST|GET|DELETE /api/users/me/profile-image` | Bearer | User storage path/media type + private storage | Implemented | Provider configuration for live storage | Integration coverage |
 | Session management | List/revoke sessions and revoke others | `/api/admin/profile/sessions` for admin self-service; auth refresh/logout for users | Bearer; admin policy on admin routes | Refresh tokens | Implemented for actual V10 calls | None | Existing integration coverage |
 | Privacy/policy pages | Render bundled policy text | Client assets/routes | N/A | None | N/A | None | Frontend tests only |
 
@@ -78,8 +79,8 @@ V10 administration repositories match the backend route groups for overview, use
 
 ## Confirmed gaps and limitations
 
-1. **Profile images:** implementation and provider-compatible migrations are required. V10 already consumes the optional absolute URL.
-2. **External AI/transcription:** contracts, queues, retries and error reporting are implemented; a live success cannot be claimed without configured credentials and reachable providers.
-3. **Mail/payment/Supabase:** live delivery and provider operations require their environment variables. Provider-independent validation remains testable.
-4. **Local verification storage:** the audit workstation has critically low C-drive free space. A clean restore requires freeing space outside this task or CI; the local SDK downgrade remains uncommitted.
+1. **External AI/transcription:** contracts, queues, retries and error reporting are implemented; a live success cannot be claimed without configured credentials and reachable providers.
+2. **Mail/payment/private storage:** live delivery and provider operations require their environment variables. Provider-independent validation remains testable.
+3. **Native databases:** PostgreSQL and SQL Server migrations are generated and model snapshots are checked, but native migration/concurrency execution requires configured disposable databases.
+4. **Legal policy content:** the V10 client can render bundled policy pages; backend policy publication/acceptance must not be treated as legally approved until owner-approved wording is supplied.
 
