@@ -61,6 +61,44 @@ public sealed class BlueprintsController(ReqvioraDbContext db, ProjectDraftServi
         return Ok(ProjectApiAccess.ToResponse(draft));
     }
 
+    public sealed record MapStudioRequest(StudioFeatureLink[] Links, Guid ExpectedConcurrencyToken);
+
+    [HttpPost("map-studio")]
+    public async Task<ActionResult<ProjectDraftResponse>> MapStudio(Guid projectId, MapStudioRequest request,
+        [FromServices] IRequirementReviewStore reviews, CancellationToken ct)
+    {
+        await ProjectApiAccess.RequireWriteAsync(db, projectId, UserId, ct);
+        var draft = await drafts.ResumeAsync(projectId, UserId, ct);
+        if (draft is null) return NotFound();
+        if (draft.ConcurrencyToken != request.ExpectedConcurrencyToken) return Conflict("Draft changed.");
+        if (draft.ApprovedRevisionId is not null) return Conflict("Start a new draft after approval.");
+        if (request.Links is null || request.Links.Length is < 1 or > 500 ||
+            request.Links.Any(x => x is null || x.RequirementIds is null ||
+                x.RequirementIds.Length is < 1 or > 50 ||
+                x.RequirementIds.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 100)))
+            return BadRequest("Explicit feature requirement mappings are required.");
+        var ids = request.Links.SelectMany(x => x.RequirementIds).Distinct(StringComparer.Ordinal).ToArray();
+        if (ids.Length is < 1 or > 50) return BadRequest("Select up to fifty confirmed requirements.");
+        var confirmed = new List<ReviewedRequirement>();
+        foreach (var id in ids)
+        {
+            var review = await reviews.FindAsync(projectId, id, ct);
+            if (review is null || review.ProjectId != projectId ||
+                review.Requirement.Status != RequirementReviewStatus.Confirmed)
+                return Conflict("All mapped requirements must be confirmed in this project.");
+            confirmed.Add(review.Requirement);
+        }
+        using var json = JsonDocument.Parse(draft.DraftJson);
+        if (!json.RootElement.TryGetProperty("studioV7", out var studio))
+            return BadRequest("Save the Studio draft before mapping.");
+        var blueprint = StudioBlueprintMapper.Map(projectId, checked(draft.Version + 1), studio, request.Links, confirmed);
+        var root = System.Text.Json.Nodes.JsonNode.Parse(draft.DraftJson)!.AsObject();
+        root["studioBlueprintMapped"] = true;
+        var saved = await drafts.SaveDesignAsync(projectId, UserId, root.ToJsonString(), blueprint,
+            request.ExpectedConcurrencyToken, ct);
+        return Ok(ProjectApiAccess.ToResponse(saved));
+    }
+
     public sealed record GenerateBlueprintRequest(string[] RequirementIds, Guid? ExpectedConcurrencyToken);
 
     [HttpPost("generate")]
