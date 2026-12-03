@@ -29,7 +29,7 @@ public sealed class UsersController(ReqvioraDbContext db, IFileStorageService st
     }
 
     public sealed record V10SelfProfileUpdateRequest(
-        [property: Required, StringLength(200, MinimumLength = 2)] string DisplayName);
+        [param: Required, StringLength(200, MinimumLength = 2)] string DisplayName);
 
     [HttpPatch("me/profile")]
     [ProducesResponseType<UserProfileDto>(StatusCodes.Status200OK)]

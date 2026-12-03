@@ -31,6 +31,8 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
                 logger.LogError(exception, "Unhandled request failure");
             else if (status == HttpStatusCode.ServiceUnavailable)
                 logger.LogWarning("Request unavailable because of a transient database failure");
+            else if (exception is InvalidOperationException)
+                logger.LogWarning(exception, "Request rejected with {StatusCode}: {Reason}", (int)status, title);
             else
                 logger.LogInformation("Request rejected with {StatusCode}: {Reason}", (int)status, title);
 

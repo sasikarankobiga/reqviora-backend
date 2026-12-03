@@ -1016,6 +1016,24 @@ public sealed class AccountSecurityEndpointsTests
     }
 
     [Fact]
+    public async Task Profile_display_name_update_accepts_the_frontend_contract()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = factory.AuthenticatedClient();
+
+        using var response = await client.PatchAsJsonAsync("/api/users/me/profile", new
+        {
+            displayName = "CI Updated Profile"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var profile = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("CI Updated Profile", profile.RootElement.GetProperty("displayName").GetString());
+        Assert.Equal("CI Updated Profile", factory.ReadUser().DisplayName);
+    }
+
+    [Fact]
     public async Task Profile_image_lifecycle_is_private_and_preserves_profile_contract()
     {
         using var factory = new AccountApiFactory();
