@@ -35,11 +35,15 @@ public sealed class StitchController(ReqvioraDbContext db, IConfiguration config
             return Ok(new { provider = "stitch", status = "candidate", requiresUserConfirmation = true,
                 candidate.ProviderProjectId, candidate.Screens });
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (ExternalProviderException error) when (error.Code == "STITCH_TIMEOUT")
         {
             return StatusCode(504, new { code = "stitch_timeout_outcome_unknown" });
         }
-        catch (Exception e) when (e is HttpRequestException or InvalidDataException or System.Text.Json.JsonException)
+        catch (ExternalProviderException error) when (error.Code == "STITCH_HTTP_429")
+        {
+            return StatusCode(429, new { code = "stitch_rate_limited" });
+        }
+        catch (Exception e) when (e is ExternalProviderException or InvalidDataException)
         {
             return StatusCode(502, new { code = "stitch_provider_failed" });
         }

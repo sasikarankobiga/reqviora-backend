@@ -57,6 +57,9 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.NotNull(paths["/api/projects/{projectId}/stitch/designs/generate"]!["post"]);
         Assert.NotNull(document["components"]?["schemas"]?["GenerateStitchCandidateRequest"]?["properties"]?["confirmExternalProcessing"]);
         Assert.NotNull(document["components"]!["schemas"]!["StitchDesignGenerateRequest"]!["properties"]!["consentGranted"]);
+        Assert.NotNull(paths["/api/policies/me/history"]?["get"]);
+        Assert.NotNull(paths["/api/admin/ai-jobs/{jobId}/usage"]?["get"]);
+        Assert.NotNull(paths["/api/admin/ai-jobs/usage/summary"]?["get"]);
     }
 
     [Theory]
@@ -1465,6 +1468,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         {
             builder.UseSetting("Stitch:Enabled", "true");
             builder.UseSetting("Stitch:ApiKey", "fixture");
+            builder.UseSetting("RateLimiting:StitchRequestsPerMinute", "20");
             builder.ConfigureTestServices(services =>
             {
                 services.AddHttpClient<StitchMcpClient>().ConfigurePrimaryHttpMessageHandler(() => new StitchFixture(false));
@@ -1486,7 +1490,21 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         using var missingPolicy = await client.PostAsJsonAsync(path + "/stitch/designs/generate",
             new { prompt = "Library", deviceType = "MOBILE", consentGranted = true });
         Assert.Equal(HttpStatusCode.Forbidden, missingPolicy.StatusCode);
+        var legacyBody = new { prompt = "Library", deviceType = "MOBILE", confirmExternalProcessing = true };
+        using var legacyWithoutConsent = await client.PostAsJsonAsync(path + "/stitch/generate", legacyBody);
+        Assert.Equal(HttpStatusCode.Forbidden, legacyWithoutConsent.StatusCode);
         await DecideExternalAiPolicyAsync(client, true);
+        using var legacy = await client.PostAsJsonAsync(path + "/stitch/generate", legacyBody);
+        legacy.EnsureSuccessStatusCode();
+        var legacyCandidate = await legacy.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("candidate", legacyCandidate.GetProperty("status").GetString());
+        Assert.Equal("p-1", legacyCandidate.GetProperty("providerProjectId").GetString());
+        Assert.True(legacyCandidate.GetProperty("requiresUserConfirmation").GetBoolean());
+        Assert.Equal("projects/p-1/screens/s-1",
+            Assert.Single(legacyCandidate.GetProperty("screens").EnumerateArray()).GetProperty("name").GetString());
+        using var quota = await client.PostAsJsonAsync(path + "/stitch/generate",
+            new { prompt = "quota-fixture", deviceType = "MOBILE", confirmExternalProcessing = true });
+        Assert.Equal(HttpStatusCode.TooManyRequests, quota.StatusCode);
         using var generated = await client.PostAsJsonAsync(path + "/stitch/designs/generate",
             new { prompt = "Library", deviceType = "MOBILE", consentGranted = true });
         generated.EnsureSuccessStatusCode();
@@ -1521,6 +1539,28 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, withdrawn.StatusCode);
     }
 
+    [Fact]
+    public async Task Policy_history_is_paginated_private_and_distinct_from_current_consent()
+    {
+        const string path = "/api/policies/me/history";
+        using var owner = CreateClient(_factory.Owner);
+        using var outsider = CreateClient(_factory.OtherUser);
+        using var anonymous = _factory.CreateClient();
+        using var rejected = await anonymous.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+
+        await DecideExternalAiPolicyAsync(owner, true);
+        await DecideExternalAiPolicyAsync(owner, false);
+        var latest = Assert.Single((await owner.GetFromJsonAsync<JsonElement[]>(path + "?limit=1"))!);
+        Assert.Equal("external-ai", latest.GetProperty("key").GetString());
+        Assert.False(latest.GetProperty("accepted").GetBoolean());
+        Assert.False(latest.TryGetProperty("tokenHash", out _));
+        var earlier = Assert.Single((await owner.GetFromJsonAsync<JsonElement[]>(path + "?limit=1&offset=1"))!);
+        Assert.True(earlier.GetProperty("accepted").GetBoolean());
+        Assert.Equal(earlier.GetProperty("sha256").GetString(), latest.GetProperty("sha256").GetString());
+        Assert.Empty((await outsider.GetFromJsonAsync<JsonElement[]>(path))!);
+    }
+
     private static async Task DecideExternalAiPolicyAsync(HttpClient client, bool accepted)
     {
         using var published = await client.GetAsync("/api/policies");
@@ -1548,6 +1588,9 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             var root = json.RootElement;
             var method = root.GetProperty("method").GetString();
             if (method == "notifications/initialized") return new(HttpStatusCode.Accepted);
+            if (method == "tools/call" && root.GetProperty("params").GetProperty("arguments")
+                .TryGetProperty("prompt", out var prompt) && prompt.GetString() == "quota-fixture")
+                return new(HttpStatusCode.TooManyRequests);
             var result = method == "initialize" ? """{"protocolVersion":"2025-03-26"}""" :
                 root.GetProperty("params").GetProperty("name").GetString() switch
                 {

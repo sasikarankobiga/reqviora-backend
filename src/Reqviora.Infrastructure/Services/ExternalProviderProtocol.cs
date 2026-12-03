@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using Reqviora.Application.Common.Interfaces;
 
 namespace Reqviora.Infrastructure.Services;
 
@@ -11,6 +13,18 @@ public sealed class ExternalProviderException(string code, string message, Excep
 
 internal static class ExternalProviderProtocol
 {
+    public static AiTokenUsage? ReadTokenUsage(JsonElement root, string property, string input, string output, string total)
+    {
+        if (!root.TryGetProperty(property, out var usage) || usage.ValueKind != JsonValueKind.Object)
+            return null;
+        var tokens = new AiTokenUsage(ReadCount(usage, input), ReadCount(usage, output), ReadCount(usage, total));
+        return tokens is { InputTokens: null, OutputTokens: null, TotalTokens: null } ? null : tokens;
+    }
+
+    private static int? ReadCount(JsonElement usage, string name) =>
+        usage.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt32(out var count) && count >= 0 ? count : null;
+
     public static async Task<string> SendForTextAsync(
         HttpClient http,
         Func<HttpRequestMessage> createRequest,

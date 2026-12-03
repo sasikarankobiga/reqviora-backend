@@ -25,6 +25,18 @@ public sealed class AdminAiJobsController(IAiQueueMonitoring monitoring) : Contr
         return job is null ? NotFound() : Ok(job);
     }
 
+    [HttpGet("{jobId:guid}/usage")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<AdminAiJobUsage>> Usage(Guid jobId, CancellationToken ct)
+    {
+        var usage = await monitoring.FindUsageAsync(jobId, ct);
+        return usage is null ? NotFound() : Ok(usage);
+    }
+
+    [HttpGet("usage/summary")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<AdminAiUsageSummary[]> UsageSummary(CancellationToken ct) => monitoring.UsageSummaryAsync(ct);
+
     [HttpGet("summary")]
     [HttpGet("statistics")]
     public Task<AiQueueStatistics> Statistics(string? type, DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>

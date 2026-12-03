@@ -39,6 +39,8 @@ Failures include 400 for invalid input or missing consent, 401 for missing authe
 
 `GET /api/admin/ai-jobs/capabilities` reports configuration, and `GET /api/admin/ai-jobs/capabilities/stitch-probe` performs read-only MCP tool discovery. A successful probe confirms reachability and available tools. HTML artifact access is verified separately when importing.
 
+The legacy `POST /api/projects/{projectId}/stitch/generate` route uses the same MCP transport. Its body remains `{prompt,deviceType,confirmExternalProcessing:true}` and its success response remains `{provider,status,requiresUserConfirmation,providerProjectId,screens}`. It reports HTTP 429 for upstream quota rejection and checks current external AI consent before dispatch and before returning a candidate.
+
 ## Isolated live acceptance
 
 1. Configure provider secrets on an isolated backend with authorized test data. Verify the admin capabilities and probe routes.

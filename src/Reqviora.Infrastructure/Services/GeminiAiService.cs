@@ -12,13 +12,16 @@ public sealed class GeminiAiService(HttpClient http, IOptions<AiOptions> options
         options.GeminiModel is { Length: > 0 and <= 128 } model &&
         model.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
 
-    public Task<string> CompleteAsync(string prompt, CancellationToken cancellationToken = default) =>
-        CompleteAsync(prompt, json: false, cancellationToken);
+    public string ProviderName => "gemini";
 
-    public Task<string> CompleteJsonAsync(string prompt, CancellationToken cancellationToken = default) =>
-        CompleteAsync(prompt, json: true, cancellationToken);
+    public async Task<string> CompleteAsync(string prompt, CancellationToken cancellationToken = default) =>
+        (await CompleteWithUsageAsync(prompt, structured: false, cancellationToken)).Text;
 
-    private async Task<string> CompleteAsync(string prompt, bool json, CancellationToken cancellationToken)
+    public async Task<string> CompleteJsonAsync(string prompt, CancellationToken cancellationToken = default) =>
+        (await CompleteWithUsageAsync(prompt, structured: true, cancellationToken)).Text;
+
+    public async Task<AiCompletion> CompleteWithUsageAsync(string prompt, bool structured,
+        CancellationToken cancellationToken = default)
     {
         var settings = options.Value;
         if (!settings.Enabled || !IsConfigured(settings))
@@ -39,7 +42,7 @@ public sealed class GeminiAiService(HttpClient http, IOptions<AiOptions> options
                 request.Content = JsonContent.Create(new
                 {
                     contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } },
-                    generationConfig = new { responseMimeType = json ? "application/json" : "text/plain" }
+                    generationConfig = new { responseMimeType = structured ? "application/json" : "text/plain" }
                 });
                 return request;
             }, "Gemini", settings.MaxAttempts, settings.BaseRetryMilliseconds, settings.MaxResponseCharacters,
@@ -65,7 +68,9 @@ public sealed class GeminiAiService(HttpClient http, IOptions<AiOptions> options
                 .Where(part => !part.TryGetProperty("thought", out var thought) || thought.ValueKind != JsonValueKind.True)
                 .Where(part => part.TryGetProperty("text", out _))
                 .Select(part => part.GetProperty("text").GetString())).Trim();
-            return !string.IsNullOrWhiteSpace(text) ? text : throw new JsonException();
+            if (string.IsNullOrWhiteSpace(text)) throw new JsonException();
+            return new(text, ExternalProviderProtocol.ReadTokenUsage(document.RootElement,
+                "usageMetadata", "promptTokenCount", "candidatesTokenCount", "totalTokenCount"));
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or
                                            KeyNotFoundException or IndexOutOfRangeException)

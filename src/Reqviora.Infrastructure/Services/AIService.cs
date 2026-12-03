@@ -9,7 +9,13 @@ namespace Reqviora.Infrastructure.Services;
 
 public sealed class AIService(HttpClient http, IOptions<AiOptions> options) : IAIService
 {
-    public async Task<string> CompleteAsync(string prompt, CancellationToken cancellationToken = default)
+    public string ProviderName => "openai_compatible";
+
+    public async Task<string> CompleteAsync(string prompt, CancellationToken cancellationToken = default) =>
+        (await CompleteWithUsageAsync(prompt, structured: false, cancellationToken)).Text;
+
+    public async Task<AiCompletion> CompleteWithUsageAsync(string prompt, bool structured,
+        CancellationToken cancellationToken = default)
     {
         var value = options.Value;
         if (string.IsNullOrWhiteSpace(value.ApiKey))
@@ -39,7 +45,8 @@ public sealed class AIService(HttpClient http, IOptions<AiOptions> options) : IA
             var content = json.RootElement.GetProperty("choices")[0].GetProperty("message")
                 .GetProperty("content").GetString()?.Trim();
             return !string.IsNullOrWhiteSpace(content)
-                ? content
+                ? new(content, ExternalProviderProtocol.ReadTokenUsage(json.RootElement,
+                    "usage", "prompt_tokens", "completion_tokens", "total_tokens"))
                 : throw new ExternalProviderException("AI_INVALID_RESPONSE",
                     "AI provider returned an invalid response.");
         }

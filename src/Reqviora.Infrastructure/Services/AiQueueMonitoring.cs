@@ -37,6 +37,38 @@ public sealed class AiQueueMonitoring(ReqvioraDbContext db, TimeProvider clock, 
         return row is null ? null : ToDto(row, clock.GetUtcNow());
     }
 
+    public async Task<AdminAiJobUsage?> FindUsageAsync(Guid id, CancellationToken ct)
+    {
+        var job = await db.AiJobs.AsNoTracking().Where(x => x.Id == id).Select(x => new
+        {
+            x.Id, x.ReferenceId, x.OwnerId, x.ProjectId, x.State, x.CreatedAt, x.CompletedAt,
+            BuilderAssist = x.Prompt.StartsWith(BuilderAssistContract.JobPrefix),
+            x.CompletionProvider, x.InputTokens, x.OutputTokens, x.TotalTokens
+        }).SingleOrDefaultAsync(ct);
+        return job is null ? null : new(job.Id, job.ReferenceId, job.OwnerId, job.ProjectId,
+            job.BuilderAssist ? "builder_assist" : JobType, job.State.ToString().ToLowerInvariant(),
+            job.CreatedAt, job.CompletedAt, job.CompletionProvider, job.InputTokens, job.OutputTokens, job.TotalTokens);
+    }
+
+    public async Task<AdminAiUsageSummary[]> UsageSummaryAsync(CancellationToken ct)
+    {
+        var groups = await db.AiJobs.AsNoTracking()
+            .Where(x => x.State == AiJobState.Completed || x.State == AiJobState.Failed || x.State == AiJobState.Cancelled)
+            .GroupBy(x => x.CompletionProvider)
+            .Select(group => new
+            {
+                Provider = group.Key,
+                Completed = group.LongCount(x => x.State == AiJobState.Completed),
+                Failed = group.LongCount(x => x.State == AiJobState.Failed),
+                Cancelled = group.LongCount(x => x.State == AiJobState.Cancelled),
+                Measured = group.LongCount(x => x.TotalTokens != null),
+                Total = group.Sum(x => (long?)x.TotalTokens)
+            }).ToArrayAsync(ct);
+        return groups.OrderBy(x => x.Provider, StringComparer.Ordinal)
+            .Select(x => new AdminAiUsageSummary(x.Provider, x.Completed, x.Failed,
+                x.Cancelled, x.Measured, x.Measured == 0 ? null : x.Total)).ToArray();
+    }
+
     public async Task<AiQueueStatistics> StatisticsAsync(string? type, DateTimeOffset? from, DateTimeOffset? to,
         CancellationToken ct)
     {
@@ -100,7 +132,8 @@ public sealed class AiQueueMonitoring(ReqvioraDbContext db, TimeProvider clock, 
             return "unavailable";
 
         var cutoff = now.AddMinutes(-30);
-        var evidence = db.AiJobs.AsNoTracking().Where(j => j.CompletedAt != null &&
+        var provider = ai.Value.UsesGemini ? "gemini" : "openai_compatible";
+        var evidence = db.AiJobs.AsNoTracking().Where(j => j.CompletedAt != null && j.CompletionProvider == provider &&
             (j.State == AiJobState.Completed ||
                 (j.State == AiJobState.Failed && (j.ErrorCode == "provider_error" || j.ErrorCode == "timeout"))));
         if (!Sqlite) evidence = evidence.Where(j => j.CompletedAt >= cutoff);

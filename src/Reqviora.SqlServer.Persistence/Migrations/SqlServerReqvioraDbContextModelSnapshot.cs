@@ -127,6 +127,10 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<DateTimeOffset?>("CompletedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("CompletionProvider")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
                     b.Property<Guid>("ConcurrencyToken")
                         .IsConcurrencyToken()
                         .HasColumnType("uniqueidentifier");
@@ -150,6 +154,9 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
 
+                    b.Property<int?>("InputTokens")
+                        .HasColumnType("int");
+
                     b.Property<DateTimeOffset?>("LastModifiedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -164,6 +171,9 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasColumnType("nvarchar(300)");
 
                     b.Property<int>("MaxAttempts")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("OutputTokens")
                         .HasColumnType("int");
 
                     b.Property<Guid>("OwnerId")
@@ -201,6 +211,9 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasColumnType("nvarchar(20)");
 
                     b.Property<int>("TimeoutSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("TotalTokens")
                         .HasColumnType("int");
 
                     b.HasKey("Id");

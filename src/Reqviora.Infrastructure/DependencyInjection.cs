@@ -260,12 +260,7 @@ public static class DependencyInjection
             throw new InvalidOperationException("AI:Provider must be OpenAICompatible or Gemini.");
         }
         services.AddScoped<IStructuredAiProvider, StructuredAiProvider>();
-        services.AddHttpClient<LegacyStitchDesignService>(client => client.Timeout = Timeout.InfiniteTimeSpan)
-            .RedactLoggedHeaders(["X-Goog-Api-Key", "Mcp-Session-Id"])
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-        services.AddHttpClient<StitchCandidateService>(client => client.Timeout = Timeout.InfiniteTimeSpan)
-            .RedactLoggedHeaders(["X-Goog-Api-Key", "Mcp-Session-Id"])
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        services.AddScoped<StitchCandidateService>();
         services.AddHttpClient<IVoiceTranscriber, OpenAiCompatibleVoiceTranscriber>(client =>
         {
             client.BaseAddress = new Uri(ai.Endpoint, UriKind.Absolute);

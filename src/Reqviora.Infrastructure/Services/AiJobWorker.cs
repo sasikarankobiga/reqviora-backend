@@ -60,6 +60,8 @@ public sealed class AiJobWorker(
         execution.CancelAfter(TimeSpan.FromSeconds(job.TimeoutSeconds));
         using var monitorStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var monitor = MonitorCancellationAsync(job.Id, execution, monitorStop.Token);
+        string? provider = null;
+        AiTokenUsage? usage = null;
         try
         {
             if (!await repository.CanExecuteAsync(job.Id, _leaseOwner, stoppingToken))
@@ -75,16 +77,18 @@ public sealed class AiJobWorker(
             }
 
             var ai = scope.ServiceProvider.GetRequiredService<IAIService>();
+            provider = ai.ProviderName;
             var structured = job.Prompt.StartsWith(BuilderAssistContract.JobPrefix, StringComparison.Ordinal);
-            var result = structured
-                ? await ai.CompleteJsonAsync(
-                    BuilderAssistContract.CreatePrompt(job.Prompt[BuilderAssistContract.JobPrefix.Length..]), execution.Token)
-                : await ai.CompleteAsync(job.Prompt, execution.Token);
+            var prompt = structured ? BuilderAssistContract.CreatePrompt(
+                job.Prompt[BuilderAssistContract.JobPrefix.Length..]) : job.Prompt;
+            var completion = await ai.CompleteWithUsageAsync(prompt, structured, execution.Token);
             if (!await HasConsentAsync(scope.ServiceProvider, job.OwnerId, stoppingToken))
             {
                 await CancelForConsentAsync(repository, job.Id, job.OwnerId, stoppingToken);
                 return true;
             }
+            usage = completion.Usage;
+            var result = completion.Text;
             if (result.Length > options.Value.MaxResultCharacters)
                 throw new InvalidDataException("The AI provider result exceeded the configured limit.");
             if (structured) result = BuilderAssistContract.ValidateAndSerialize(result);
@@ -92,7 +96,7 @@ public sealed class AiJobWorker(
             if (await repository.IsCancellationRequestedAsync(job.Id, stoppingToken))
                 await repository.CancelLeasedAsync(job.Id, _leaseOwner, clock.GetUtcNow(), stoppingToken);
             else if (!await repository.CompleteAsync(
-                job.Id, _leaseOwner, result, clock.GetUtcNow(), stoppingToken))
+                job.Id, _leaseOwner, result, clock.GetUtcNow(), stoppingToken, provider, usage))
             {
                 if (!await repository.CancelLeasedAsync(job.Id, _leaseOwner, clock.GetUtcNow(), stoppingToken))
                     logger.LogWarning("AI job {JobId} completion lost its lease.", job.Id);
@@ -113,7 +117,12 @@ public sealed class AiJobWorker(
             {
                 var timedOut = exception is OperationCanceledException or
                     ExternalProviderException { Code: "GEMINI_TIMEOUT" or "AI_TIMEOUT" };
-                var retryDelay = Backoff(job.AttemptCount);
+                // The provider transport already owns its retry budget. Requeuing these failures
+                // repeats billable requests and can ignore the provider's throttling window.
+                var retryDelay = exception is ExternalProviderException or InvalidDataException or System.Text.Json.JsonException ||
+                    (provider is not null && exception is OperationCanceledException)
+                    ? (TimeSpan?)null
+                    : Backoff(job.AttemptCount);
                 var disposition = await repository.FailAsync(
                     job.Id,
                     _leaseOwner,
@@ -121,7 +130,7 @@ public sealed class AiJobWorker(
                     timedOut ? "AI processing timed out." : "AI provider request failed.",
                     clock.GetUtcNow(),
                     retryDelay,
-                    stoppingToken);
+                    stoppingToken, provider, usage);
                 logger.LogWarning(
                     "AI job {JobId} attempt {Attempt} ended with {Disposition} ({FailureType}).",
                     job.Id, job.AttemptCount, disposition, exception.GetType().Name);

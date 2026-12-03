@@ -18,7 +18,7 @@ public sealed class StitchDesignService(StitchMcpClient mcp, IHttpClientFactory 
     private readonly IDataProtector _references = protection.CreateProtector("Reqviora.Stitch.DesignReference.v1");
     public bool Configured => options.Value.Configured;
 
-    public Task<string[]> ProbeAsync(CancellationToken ct) => ExecuteAsync(async (session, token) =>
+    public Task<string[]> ProbeAsync(CancellationToken ct) => mcp.ExecuteAsync(async (session, token) =>
     {
         var tools = (await session.ListToolsAsync(token)).ToHashSet(StringComparer.Ordinal);
         var capabilities = new List<string>();
@@ -30,7 +30,7 @@ public sealed class StitchDesignService(StitchMcpClient mcp, IHttpClientFactory 
     }, ct);
 
     public Task<StitchScreen[]> GenerateAsync(Guid projectId, string prompt, string device, CancellationToken ct) =>
-        ExecuteAsync(async (session, token) =>
+        mcp.ExecuteAsync(async (session, token) =>
         {
             // Each initial generation gets a separate provider project. Its ID stays server-controlled.
             var project = await session.CallAsync("create_project", new { title = $"REQVIORA {projectId:N}" }, token);
@@ -44,7 +44,7 @@ public sealed class StitchDesignService(StitchMcpClient mcp, IHttpClientFactory 
         CancellationToken ct)
     {
         var reference = ReadReference(projectId, designRef);
-        return ExecuteAsync(async (session, token) =>
+        return mcp.ExecuteAsync(async (session, token) =>
         {
             var result = await session.CallAsync("generate_variants", new
             {
@@ -61,14 +61,14 @@ public sealed class StitchDesignService(StitchMcpClient mcp, IHttpClientFactory 
     public Task<StitchScreen> RetrieveAsync(Guid projectId, string designRef, CancellationToken ct)
     {
         var reference = ReadReference(projectId, designRef);
-        return ExecuteAsync(async (session, token) =>
+        return mcp.ExecuteAsync(async (session, token) =>
             new StitchScreen(designRef, Title(await GetAsync(session, reference, token))), ct);
     }
 
     public Task<StitchStudioScreen> ImportAsync(Guid projectId, string designRef, CancellationToken ct)
     {
         var reference = ReadReference(projectId, designRef);
-        return ExecuteAsync(async (session, token) =>
+        return mcp.ExecuteAsync(async (session, token) =>
         {
             var screen = await GetAsync(session, reference, token);
             var value = screen.GetProperty("htmlCode").GetProperty("downloadUrl").GetString();
@@ -125,27 +125,6 @@ public sealed class StitchDesignService(StitchMcpClient mcp, IHttpClientFactory 
         return new($"stitch-{key}", title, [], components.Keys.ToArray(), components, true);
     }
 
-    private async Task<T> ExecuteAsync<T>(Func<StitchMcpClient.Session, CancellationToken, Task<T>> action, CancellationToken ct)
-    {
-        if (!Configured)
-            throw new ExternalProviderException("STITCH_UNAVAILABLE", "Stitch requires authorized configuration.");
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(options.Value.TimeoutSeconds, 10, 600)));
-        try { return await action(await mcp.ConnectAsync(deadline.Token), deadline.Token); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            throw new ExternalProviderException("STITCH_TIMEOUT", "Stitch timed out.");
-        }
-        catch (HttpRequestException)
-        {
-            throw new ExternalProviderException("STITCH_UNAVAILABLE", "Stitch could not be reached.");
-        }
-        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
-        {
-            throw new ExternalProviderException("STITCH_INVALID_RESPONSE", "Stitch returned an invalid design response.");
-        }
-    }
-
     private static async Task<JsonElement> GetAsync(StitchMcpClient.Session session, ProviderReference reference,
         CancellationToken ct)
     {
@@ -182,7 +161,7 @@ public sealed class StitchDesignService(StitchMcpClient mcp, IHttpClientFactory 
         throw new KeyNotFoundException("Design reference is unavailable for this project.");
     }
 
-    private static string ProjectName(JsonElement project) =>
+    internal static string ProjectName(JsonElement project) =>
         ResourceId(project.GetProperty("name").GetString(), "projects/");
 
     private static string ResourceId(string? name, string prefix)
