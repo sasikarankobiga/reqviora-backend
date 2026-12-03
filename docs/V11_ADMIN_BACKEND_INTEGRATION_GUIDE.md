@@ -42,4 +42,4 @@ Use bearer credentials, refresh sessions through the existing authenticated clie
 The added backend regression cases exercise anonymous access across the admin route groups. They do not substitute for authenticated UI acceptance or live provider testing.
 ## AI provider capabilities
 
-`GET /api/admin/ai-jobs/capabilities` requires administrator authorization. The response separates `completion` from `screenDesign`. Each contains `provider`, `status`, and `supportedOperations`. Completion status reports configuration only. `configured` is possible without a live provider call. Stitch returns `unavailable` with an empty operations list until REQVIORA can route authorized design requests through a supported Stitch integration.
+`GET /api/admin/ai-jobs/capabilities` requires administrator authorization. The response separates `completion` from `screenDesign`. Each contains `provider`, `status`, and `supportedOperations`. These fields describe local configuration. Use `GET /api/admin/ai-jobs/capabilities/stitch-probe` for a live tool discovery check. See [AI provider integration](AI_PROVIDER_INTEGRATION.md).

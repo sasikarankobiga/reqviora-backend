@@ -32,6 +32,9 @@ services:
       AI__MaxAttempts: ${AI__MAXATTEMPTS:-3}
       AI__BaseRetryMilliseconds: ${AI__BASERETRYMILLISECONDS:-250}
       AI__MaxResponseCharacters: ${AI__MAXRESPONSECHARACTERS:-2000000}
+      Stitch__Enabled: ${STITCH__ENABLED:-false}
+      Stitch__ApiKey: ${STITCH__APIKEY:-}
+      Stitch__TimeoutSeconds: ${STITCH__TIMEOUTSECONDS:-180}
       Mcp__Enabled: ${MCP__ENABLED:-false}
       Storage__RootPath: /var/lib/reqviora/private-artifacts
       Storage__RequireAntivirus: ${STORAGE__REQUIREANTIVIRUS:-true}

@@ -43,7 +43,7 @@ public sealed class GeminiAiService(HttpClient http, IOptions<AiOptions> options
                 });
                 return request;
             }, "Gemini", settings.MaxAttempts, settings.BaseRetryMilliseconds, settings.MaxResponseCharacters,
-                deadline.Token);
+                deadline.Token, respectRetryAfter: true);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
