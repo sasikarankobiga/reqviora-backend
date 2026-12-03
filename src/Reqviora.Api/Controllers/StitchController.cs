@@ -13,13 +13,13 @@ namespace Reqviora.Api.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class StitchController(ReqvioraDbContext db, IConfiguration config, StitchCandidateService stitch) : ControllerBase
 {
-    public sealed record GenerateRequest([Required, StringLength(12000)] string Prompt,
+    public sealed record GenerateStitchCandidateRequest([Required, StringLength(12000)] string Prompt,
         [Required, RegularExpression("^(MOBILE|DESKTOP|TABLET)$")] string DeviceType,
         bool ConfirmExternalProcessing);
 
     [HttpPost("generate")]
     [EnableRateLimiting("authentication")]
-    public async Task<IActionResult> Generate(Guid projectId, GenerateRequest request, CancellationToken ct)
+    public async Task<IActionResult> Generate(Guid projectId, GenerateStitchCandidateRequest request, CancellationToken ct)
     {
         var userId = ProjectApiAccess.RequireUserId(User);
         await ProjectApiAccess.RequireWriteAsync(db, projectId, userId, ct);
