@@ -32,12 +32,45 @@ public sealed class LoginSecurityService(
     public Task<bool> RequiresOtpAsync(User user, string ipAddress, string deviceId,
         CancellationToken cancellationToken) => Task.FromResult(true);
 
-    public async Task<bool> VerifyLoginOtpAsync(User user, string ipAddress, string deviceId, string? code,
+    public Task<bool> VerifyLoginOtpAsync(User user, string ipAddress, string deviceId, string? code,
+        CancellationToken cancellationToken) =>
+        VerifyCoreAsync(user, ipAddress, deviceId, code, null, cancellationToken);
+
+    public Task<bool> VerifyChallengeAsync(User user, string ipAddress, string deviceId, string code,
+        Guid challengeId, CancellationToken cancellationToken) =>
+        VerifyCoreAsync(user, ipAddress, deviceId, code, challengeId, cancellationToken);
+
+    public async Task<LoginChallengeDetails?> ReadChallengeAsync(User user, string ipAddress, string deviceId,
         CancellationToken cancellationToken)
+    {
+        if (await IsAdminAsync(user, cancellationToken)) return null;
+        var now = clock.GetUtcNow();
+        var binding = Hash(JsonSerializer.Serialize(new[] { user.NormalizedEmail, user.PasswordHash, ipAddress, deviceId }));
+        var challenges = await db.AccountActionTokens.AsNoTracking().Where(x => x.UserId == user.Id &&
+            x.Purpose == AccountActionPurpose.SuspiciousLogin).ToListAsync(cancellationToken);
+        foreach (var item in challenges.Where(x => x.IsActive(now) && x.AttemptCount < 5)
+                     .OrderByDescending(x => x.CreatedAt))
+        {
+            if (item.TargetValue is null) continue;
+            try
+            {
+                var payload = JsonSerializer.Deserialize<LoginOtpVerifier>(_loginProtector.Unprotect(item.TargetValue));
+                if (payload?.Binding == binding)
+                    return new(item.Id, item.ExpiresAt, item.CreatedAt.AddSeconds(60), 5 - item.AttemptCount);
+            }
+            catch (Exception exception) when (exception is CryptographicException or JsonException)
+            { /* Unreadable challenge cannot authorize login. */ }
+        }
+        return null;
+    }
+
+    private async Task<bool> VerifyCoreAsync(User user, string ipAddress, string deviceId, string? code,
+        Guid? challengeId, CancellationToken cancellationToken)
     {
         // Admins never fall back to email OTP, including accounts awaiting enrollment.
         if (await IsAdminAsync(user, cancellationToken))
         {
+            if (challengeId.HasValue) return false;
             if (!user.MfaEnabled || string.IsNullOrWhiteSpace(user.MfaSecretProtected) || string.IsNullOrWhiteSpace(code))
                 return false;
             // Limit invalid MFA attempts per account, including attempts from other devices.
@@ -95,6 +128,7 @@ public sealed class LoginSecurityService(
         if (!string.IsNullOrWhiteSpace(code))
         {
             if (active is null || verifier is null || active.AttemptCount >= 5 ||
+                (challengeId.HasValue && active.Id != challengeId.Value) ||
                 code.Length != 6 || !code.All(char.IsAsciiDigit)) return false;
             var supplied = ComputeVerifier(verifier.Key, code);
             var correct = CryptographicOperations.FixedTimeEquals(

@@ -30,6 +30,21 @@ namespace Reqviora.Api.IntegrationTests;
 public sealed class AccountSecurityEndpointsTests
 {
     [Fact]
+    public async Task Unpublished_policy_cannot_be_accepted()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = factory.AuthenticatedClient();
+        using var list = await client.GetAsync("/api/policies");
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        using var body = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        Assert.Empty(body.RootElement.EnumerateArray());
+        using var decision = await client.PostAsJsonAsync("/api/policies/me", new
+        { key = "terms", version = "1", sha256 = new string('a', 64), accepted = true });
+        Assert.Equal(HttpStatusCode.Conflict, decision.StatusCode);
+    }
+
+    [Fact]
     public async Task PayHere_callback_applies_checkout_orders_once_without_legacy_checkout_enabled()
     {
         var merchantSecret = Guid.NewGuid().ToString("N");
@@ -257,6 +272,33 @@ public sealed class AccountSecurityEndpointsTests
             () => sender.SendAsync(factory.User, cancellation.Token));
         Assert.Equal(cancellation.Token, error.CancellationToken);
         Assert.Equal(0, factory.Email.Count);
+    }
+
+    [Fact]
+    public async Task Dedicated_email_challenge_returns_metadata_and_verifies_bound_id_once()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        using var client = factory.CreateClient();
+        var credentials = new { email = factory.User.Email, password = "Initial-Password-123!", deviceId = "dedicated-otp" };
+        using var denied = await client.PostAsJsonAsync("/api/auth/login/challenge",
+            new { credentials.email, password = "Wrong-password-123!", credentials.deviceId });
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var start = await client.PostAsJsonAsync("/api/auth/login/challenge", credentials);
+        Assert.Equal(HttpStatusCode.Accepted, start.StatusCode);
+        using var body = JsonDocument.Parse(await start.Content.ReadAsStringAsync());
+        Assert.Equal("email_otp_required", body.RootElement.GetProperty("code").GetString());
+        var challengeId = body.RootElement.GetProperty("challengeId").GetGuid();
+        Assert.Equal(5, body.RootElement.GetProperty("attemptsRemaining").GetInt32());
+        var otp = factory.Email.LastBody();
+        using var incorrect = await client.PostAsJsonAsync("/api/auth/login/challenge/verify",
+            new { credentials.email, credentials.password, credentials.deviceId, otpCode = otp, challengeId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.Unauthorized, incorrect.StatusCode);
+        var verification = new { credentials.email, credentials.password, credentials.deviceId, otpCode = otp, challengeId };
+        using var verified = await client.PostAsJsonAsync("/api/auth/login/challenge/verify", verification);
+        Assert.Equal(HttpStatusCode.OK, verified.StatusCode);
+        using var replay = await client.PostAsJsonAsync("/api/auth/login/challenge/verify", verification);
+        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
     }
 
     [Fact]

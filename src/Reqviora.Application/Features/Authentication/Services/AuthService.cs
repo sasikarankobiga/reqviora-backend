@@ -43,7 +43,10 @@ public sealed class AuthService(
             return Result<AuthResponseDto>.Failure("Email verification required.");
 
         var otpRequired = await loginSecurity.RequiresOtpAsync(user, ipAddress, deviceId, cancellationToken);
-        if (otpRequired && !await loginSecurity.VerifyLoginOtpAsync(user, ipAddress, deviceId, request.OtpCode, cancellationToken))
+        if (otpRequired && !(request.ChallengeId is Guid challengeId
+                ? !string.IsNullOrWhiteSpace(request.OtpCode) &&
+                    await loginSecurity.VerifyChallengeAsync(user, ipAddress, deviceId, request.OtpCode, challengeId, cancellationToken)
+                : await loginSecurity.VerifyLoginOtpAsync(user, ipAddress, deviceId, request.OtpCode, cancellationToken)))
         {
             await loginSecurity.RecordAsync(user, user.NormalizedEmail, ipAddress, deviceId, false, true, cancellationToken);
             return Result<AuthResponseDto>.Failure("One-time password required.");
@@ -88,8 +91,22 @@ public sealed class AuthService(
         var tokenHash = tokens.HashRefreshToken(request.RefreshToken);
         var existingToken = await users.GetRefreshTokenByHashAsync(tokenHash, cancellationToken);
         var now = timeProvider.GetUtcNow();
+ Varmitha
         if (existingToken is null || existingToken.ExpiresAt <= now || !existingToken.User.EmailVerified ||
             existingToken.User.IsDisabled)
+
+        if (existingToken is null || !existingToken.User.EmailVerified || existingToken.User.IsDisabled)
+            return Result<AuthResponseDto>.Failure("Invalid or expired refresh token.");
+
+        // A rotated token presented again indicates potential theft. Follow only
+        // its own successor chain, not other independently authenticated devices.
+        if (existingToken.RevokedAt is not null && existingToken.ReplacedByTokenHash is not null)
+        {
+            await RevokeSuccessorsAsync(existingToken, now, cancellationToken);
+            return Result<AuthResponseDto>.Failure("Invalid or expired refresh token.");
+        }
+        if (!existingToken.IsActive(now))
+ develop
             return Result<AuthResponseDto>.Failure("Invalid or expired refresh token.");
 
         if (existingToken.RevokedAt is not null)
@@ -135,6 +152,27 @@ public sealed class AuthService(
         return user is null
             ? Result<UserProfileDto>.Failure("User was not found.")
             : Result<UserProfileDto>.Success(new UserProfileDto(user.Id, user.Email, user.DisplayName, user.EmailVerified, user.ReferenceId));
+    }
+
+    private async Task RevokeSuccessorsAsync(RefreshToken original, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal) { original.TokenHash };
+        var hash = original.ReplacedByTokenHash;
+        while (hash is not null && visited.Add(hash))
+        {
+            var successor = await users.GetRefreshTokenByHashAsync(hash, cancellationToken);
+            if (successor is null || successor.UserId != original.UserId) return;
+            if (successor.RevokedAt is null)
+            {
+                successor.RevokedAt = now;
+                // RevokedAt is an EF concurrency token. A racing rotation cannot
+                // silently overwrite this revocation; a conflicting request returns 409.
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                return;
+            }
+            hash = successor.ReplacedByTokenHash;
+        }
     }
 
     private async Task<AuthResponseDto> CreateSessionAsync(User user, CancellationToken cancellationToken)

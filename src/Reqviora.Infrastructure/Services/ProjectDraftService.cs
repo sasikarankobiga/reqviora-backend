@@ -239,7 +239,9 @@ public sealed class ProjectDraftService(ReqvioraDbContext db, IRequirementReview
                 if (blueprint is null)
                 {
                     var currentVersion = await GetCurrentVersionAsync(draft, cancellationToken);
-                    blueprintJson = currentVersion.BlueprintJson;
+                    // Do not retain an out-of-date Studio projection after editor changes.
+                    blueprintJson = StudioProjectionChanged(currentVersion.DraftJson, draftJson)
+                        ? null : currentVersion.BlueprintJson;
                     blueprintForVersion = blueprintJson is null
                         ? null
                         : JsonSerializer.Deserialize<BlueprintDocument>(blueprintJson, DraftBlueprint.Json)
@@ -258,6 +260,17 @@ public sealed class ProjectDraftService(ReqvioraDbContext db, IRequirementReview
         return blueprint is null
             ? await PersistAsync()
             : await WithProjectReviewLockAsync(projectId, PersistAsync, cancellationToken);
+    }
+
+    private static bool StudioProjectionChanged(string previous, string next)
+    {
+        using var oldDraft = JsonDocument.Parse(previous);
+        using var newDraft = JsonDocument.Parse(next);
+        return oldDraft.RootElement.TryGetProperty("studioBlueprintMapped", out var marker) &&
+            marker.ValueKind == JsonValueKind.True &&
+            oldDraft.RootElement.TryGetProperty("studioV7", out var oldStudio) &&
+            (!newDraft.RootElement.TryGetProperty("studioV7", out var newStudio) ||
+                !JsonElement.DeepEquals(oldStudio, newStudio));
     }
 
     // Review storage is authoritative; client-supplied confirmation fields are not proof.

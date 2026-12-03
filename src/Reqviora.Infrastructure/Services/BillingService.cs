@@ -28,6 +28,9 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
         BillingCheckoutContact contact, CancellationToken ct)
     {
         await RequireOwnerAsync(projectId, userId, ct);
+        if (Settings.TwoFreeProjectsEnabled &&
+            (await ProjectQuota.ReadAccessAsync(db, projectId, userId, ct)) is { Free: true })
+            throw new InvalidOperationException("The project is covered by the free allowance.");
         ValidateContact(contact);
         if (!GatewayConfigured()) throw new InvalidOperationException("PayHere checkout is not configured.");
         if (await db.ProjectEntitlements.AsNoTracking().AnyAsync(x => x.ProjectId == projectId && x.Status == "Active", ct))

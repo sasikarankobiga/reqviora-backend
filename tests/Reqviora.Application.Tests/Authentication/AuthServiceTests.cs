@@ -102,6 +102,43 @@ public sealed class AuthServiceTests
     }
 
     [Fact]
+    public async Task Replayed_rotated_token_revokes_only_its_successor_session()
+    {
+        var fixture = new Fixture();
+        var user = fixture.AddUser("person@example.com", "CorrectPassword123!");
+        var original = new RefreshToken { UserId = user.Id, User = user, TokenHash = "HASH-original",
+            ExpiresAt = Now.AddDays(1), RevokedAt = Now, ReplacedByTokenHash = "HASH-middle" };
+        var middle = new RefreshToken { UserId = user.Id, User = user, TokenHash = "HASH-middle",
+            ExpiresAt = Now.AddDays(1), RevokedAt = Now, ReplacedByTokenHash = "HASH-current" };
+        var current = new RefreshToken { UserId = user.Id, User = user, TokenHash = "HASH-current",
+            ExpiresAt = Now.AddDays(1) };
+        var independent = new RefreshToken { UserId = user.Id, User = user, TokenHash = "HASH-independent",
+            ExpiresAt = Now.AddDays(1) };
+        fixture.Repository.RefreshTokens.AddRange([original, middle, current, independent]);
+        Assert.False((await fixture.Service.RefreshAsync(new RefreshTokenRequestDto("original"))).Succeeded);
+        Assert.Equal(Now, current.RevokedAt);
+        Assert.Null(independent.RevokedAt);
+        Assert.False((await fixture.Service.RefreshAsync(new RefreshTokenRequestDto("current"))).Succeeded);
+        Assert.Equal(1, fixture.UnitOfWork.SaveCount);
+    }
+
+    [Fact]
+    public async Task Replay_never_revokes_a_different_users_session()
+    {
+        var fixture = new Fixture();
+        var owner = fixture.AddUser("owner@example.com", "CorrectPassword123!");
+        var other = fixture.AddUser("other@example.com", "CorrectPassword123!");
+        var original = new RefreshToken { UserId = owner.Id, User = owner, TokenHash = "HASH-original",
+            ExpiresAt = Now.AddDays(1), RevokedAt = Now, ReplacedByTokenHash = "HASH-other" };
+        var foreign = new RefreshToken { UserId = other.Id, User = other, TokenHash = "HASH-other",
+            ExpiresAt = Now.AddDays(1) };
+        fixture.Repository.RefreshTokens.AddRange([original, foreign]);
+        Assert.False((await fixture.Service.RefreshAsync(new RefreshTokenRequestDto("original"))).Succeeded);
+        Assert.Null(foreign.RevokedAt);
+        Assert.Equal(0, fixture.UnitOfWork.SaveCount);
+    }
+
+    [Fact]
     public async Task Logout_revokes_active_token_and_is_idempotent()
     {
         var fixture = new Fixture();

@@ -59,7 +59,7 @@ public sealed class ProjectPaymentGateFilter(
         var enabled = configuration.GetValue(
             "Billing:EnforcementEnabled", false);
 
-        if (!enabled)
+        if (!enabled || configuration.GetValue("Billing:TwoFreeProjectsEnabled", false))
         {
             await next();
             return;

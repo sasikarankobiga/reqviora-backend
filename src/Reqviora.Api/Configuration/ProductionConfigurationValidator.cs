@@ -157,6 +157,13 @@ public static class ProductionConfigurationValidator
         Require(configuration.GetValue<int>("AIJobs:MaxResultCharacters") is >= 1 and <= 10_000_000,
             "AIJobs:MaxResultCharacters must be between 1 and 10000000.");
 
+        if (configuration.GetValue<bool>("Billing:TwoFreeProjectsEnabled"))
+        {
+            Require(configuration.GetValue<bool>("Billing:Enabled") &&
+                    !configuration.GetValue("Billing:Sandbox", true),
+                "Production quota enforcement requires approved non-sandbox billing.");
+        }
+
         if (configuration.GetValue<bool>("Billing:Enabled"))
         {
             Require(!string.IsNullOrWhiteSpace(configuration["Billing:MerchantId"]) &&

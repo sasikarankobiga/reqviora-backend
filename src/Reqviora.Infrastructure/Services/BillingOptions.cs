@@ -4,6 +4,7 @@ public sealed class BillingOptions
 {
     public const string SectionName = "Billing";
     public bool Enabled { get; init; }
+    public bool TwoFreeProjectsEnabled { get; init; }
     public bool Sandbox { get; init; } = true;
     public string MerchantId { get; init; } = string.Empty;
     public string MerchantSecret { get; init; } = string.Empty;
