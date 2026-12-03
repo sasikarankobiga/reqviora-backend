@@ -10,7 +10,9 @@ public enum AccountActionPurpose
     SuspiciousLogin = 4,
     LoginTotpUse = 5,
     AdminMfaEnrollment = 6,
-    AdminMfaRecovery = 7
+    AdminMfaRecovery = 7,
+    PolicyAcceptance = 8,
+    ConsentWithdrawal = 9
 }
 
 public sealed class AccountActionToken : BaseEntity
