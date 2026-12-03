@@ -970,7 +970,9 @@ public sealed class AccountSecurityEndpointsTests
 
     private sealed class AccountApiFactory : WebApplicationFactory<Program>
     {
-        private readonly SqliteConnection _connection = new("Data Source=:memory:");
+        // Keep the database alive while giving each HTTP request its own connection.
+        private readonly SqliteConnection _connection = new(
+            $"Data Source=reqviora-account-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False");
         private readonly bool _admin;
         private readonly bool _failVerificationTokenSave;
         private readonly BillingOptions? _billing;
@@ -1199,7 +1201,7 @@ public sealed class AccountSecurityEndpointsTests
                 services.RemoveAll<IEmailService>();
                 services.AddDbContext<ReqvioraDbContext>(options =>
                 {
-                    options.UseSqlite(_connection);
+                    options.UseSqlite(_connection.ConnectionString);
                     if (_failVerificationTokenSave) options.AddInterceptors(new VerificationTokenSaveFailure());
                 });
                 services.AddSingleton<IEmailService>(Email);
