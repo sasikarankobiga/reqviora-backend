@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
+using Microsoft.EntityFrameworkCore;
 using Reqviora.Application.Common.Interfaces;
 using Reqviora.Application.Features.AIOrchestration;
 using Reqviora.Infrastructure.Services;
@@ -79,6 +80,35 @@ public sealed class AIJobsController(IAIJobQueue jobs, IOptions<AiOptions> optio
             referenceId = result.Job.ReferenceId,
             created = result.Created
         });
+    }
+
+    // Recover a committed builder submission without replaying its private context.
+    [HttpGet("builder-assist/receipt")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> RecoverBuilderAssistReceipt(
+        [FromQuery] Guid projectId,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        if (!options.Value.Enabled)
+            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "AI provider approval is pending.");
+        if (!UserId(out var ownerId)) return Unauthorized();
+        var key = idempotencyKey?.Trim();
+        if (projectId == Guid.Empty || string.IsNullOrWhiteSpace(key) ||
+            key.Length > 128 - BuilderKeyPrefix.Length || key.Any(char.IsControl))
+            return BadRequest("A project and valid builder Idempotency-Key are required.");
+
+        var storedKey = BuilderKeyPrefix + key;
+        var id = await db.AiJobs.AsNoTracking()
+            .Where(job => job.OwnerId == ownerId && job.ProjectId == projectId &&
+                job.IdempotencyKey == storedKey)
+            .Select(job => (Guid?)job.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        // The normal owned-job query also checks current project membership and account state.
+        if (id is null || await jobs.GetAsync(id.Value, ownerId, cancellationToken) is not { } job)
+            return NotFound();
+
+        return Ok(new { id = job.Id, state = job.State, referenceId = job.ReferenceId });
     }
 
     [HttpGet("{id:guid}")]
