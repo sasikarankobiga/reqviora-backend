@@ -136,6 +136,10 @@ jobs:
       - name: Verify private OCR gateway with synthetic scanned PDF
         shell: bash
         run: bash .github/scripts/ocr-gateway-smoke.sh
+      - name: Verify real isolated ClamAV with synthetic fixtures
+        shell: bash
+        timeout-minutes: 8
+        run: bash .github/scripts/clamav-adapter-smoke.sh
       - name: Verify production container build
         run: docker build --tag reqviora-backend:ci .
       - name: Validate production Compose configuration

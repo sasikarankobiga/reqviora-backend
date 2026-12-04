@@ -53,14 +53,32 @@ public sealed class ClamAvFileThreatScanner(IOptions<StorageOptions> options) : 
                 await network.WriteAsync(chunk.AsMemory(0, read), timeout.Token);
             }
             await network.WriteAsync(new byte[4], timeout.Token);
+            // TCP can split replies at any byte. Only a complete, bounded,
+            // null-terminated reply to zINSTREAM may establish a clean result.
             var response = new byte[1024];
-            var length = await network.ReadAsync(response, timeout.Token);
-            var text = Encoding.UTF8.GetString(response, 0, length);
-            if (text.Contains("FOUND", StringComparison.Ordinal))
-                return new(FileThreatScanStatus.Infected);
-            return text.Contains("OK", StringComparison.Ordinal)
-                ? new(FileThreatScanStatus.Clean)
-                : new(FileThreatScanStatus.Unavailable);
+            var offset = 0;
+            while (offset < response.Length)
+            {
+                var count = await network.ReadAsync(response.AsMemory(offset), timeout.Token);
+                if (count == 0) break;
+                var terminator = Array.IndexOf(response, (byte)0, offset, count);
+                if (terminator >= 0)
+                {
+                    if (terminator != offset + count - 1)
+                        return new(FileThreatScanStatus.Unavailable);
+                    var reply = Encoding.UTF8.GetString(response, 0, terminator);
+                    if (reply == "stream: OK")
+                        return new(FileThreatScanStatus.Clean);
+                    if (reply.StartsWith("stream: ", StringComparison.Ordinal) &&
+                        reply.EndsWith(" FOUND", StringComparison.Ordinal) &&
+                        reply.Length > "stream:  FOUND".Length &&
+                        !reply.Any(char.IsControl))
+                        return new(FileThreatScanStatus.Infected);
+                    return new(FileThreatScanStatus.Unavailable);
+                }
+                offset += count;
+            }
+            return new(FileThreatScanStatus.Unavailable);
         }
         catch (Exception exception) when (exception is SocketException or IOException)
         {
