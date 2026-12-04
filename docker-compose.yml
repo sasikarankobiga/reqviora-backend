@@ -58,9 +58,18 @@ services:
       Billing__AppSecret: "${BILLING__APPSECRET:-}"
       Billing__TwoFreeProjectsEnabled: "${BILLING__TWOFREEPROJECTSENABLED:-false}"
       Mcp__Enabled: ${MCP__ENABLED:-false}
+      RateLimiting__Mode: "${RATELIMITING__MODE:-Local}"
+      RateLimiting__AiRequestsPerMinute: "${RATELIMITING__AIREQUESTSPERMINUTE:-10}"
+      RateLimiting__StitchRequestsPerMinute: "${RATELIMITING__STITCHREQUESTSPERMINUTE:-6}"
+      Storage__Provider: "${STORAGE__PROVIDER:-Local}"
+      Storage__SupabaseUrl: "${STORAGE__SUPABASEURL:-}"
+      Storage__SupabaseBucket: "${STORAGE__SUPABASEBUCKET:-}"
+      Storage__SupabaseServiceKey: "${STORAGE__SUPABASESERVICEKEY:-}"
+      Storage__SignedUrlSeconds: "${STORAGE__SIGNEDURLSECONDS:-300}"
       Storage__RootPath: /var/lib/reqviora/private-artifacts
       Storage__RequireAntivirus: ${STORAGE__REQUIREANTIVIRUS:-true}
       Storage__ClamAvHost: clamav
+      Storage__ClamAvPort: "${STORAGE__CLAMAVPORT:-3310}"
     volumes:
       - private_artifacts:/var/lib/reqviora/private-artifacts
       - data_protection_keys:/var/lib/reqviora/data-protection-keys

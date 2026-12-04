@@ -155,6 +155,16 @@ jobs:
           export DATA_PROTECTION_CERTIFICATE_PATH="${certificate}"
           export JWT_KEY="$(openssl rand -hex 64)"
           docker compose config --quiet
+          docker compose config --format json | python3 .github/scripts/check-compose-provider-settings.py defaults
+          RATELIMITING__MODE=Database \
+            RATELIMITING__AIREQUESTSPERMINUTE=12 \
+            RATELIMITING__STITCHREQUESTSPERMINUTE=7 \
+            STORAGE__PROVIDER=Supabase \
+            STORAGE__SUPABASEURL=https://storage.example.test \
+            STORAGE__SUPABASEBUCKET=isolated-fixture \
+            STORAGE__SUPABASESERVICEKEY=synthetic-compose-fixture \
+            STORAGE__SIGNEDURLSECONDS=120 \
+            docker compose config --format json | python3 .github/scripts/check-compose-provider-settings.py overrides
 
   secret-scan:
     runs-on: ubuntu-latest
