@@ -1,7 +1,5 @@
- rashmina-integration
 using System.Data;
 using System.Diagnostics;
- develop
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -49,49 +47,6 @@ public sealed class ProjectDraftService(ReqvioraDbContext db, IRequirementReview
         return await db.DesignDraftVersions.AsNoTracking().Where(x => x.ProjectId == projectId)
             .OrderByDescending(x => x.Version).ToArrayAsync(cancellationToken);
     }
-
- rashmina-integration
-    // TASK 9 - Save draft and create revision history.
-    public async Task<ProjectDraft> SaveAsync(
-        Guid projectId,
-        string draftJson,
-        Guid? expectedToken,
-        CancellationToken cancellationToken = default)
-    {
-        if (projectId == Guid.Empty)
-        {
-            throw new ArgumentException(
-                "Project ID is required.",
-                nameof(projectId));
-        }
-
-        if (string.IsNullOrWhiteSpace(draftJson))
-        {
-            throw new ArgumentException(
-                "Draft JSON is required.",
-                nameof(draftJson));
-        }
-
-        // Validate JSON before saving.
-        try
-        {
-            using var document = JsonDocument.Parse(draftJson);
-        }
-        catch (JsonException ex)
-        {
-            throw new ArgumentException(
-                "Draft must contain valid JSON.",
-                nameof(draftJson),
-                ex);
-        }
-
-        var now = DateTime.UtcNow;
-
-        // Find existing draft.
-        var draft = await _dbContext.ProjectDrafts
-            .SingleOrDefaultAsync(
-                d => d.ProjectId == projectId,
-                cancellationToken);
 
     public async Task<IReadOnlyList<ApprovedRevision>> GetRevisionHistoryAsync(
         Guid projectId, Guid actorId, CancellationToken cancellationToken = default)
@@ -176,7 +131,6 @@ public sealed class ProjectDraftService(ReqvioraDbContext db, IRequirementReview
                 issues.Select(x => new ValidationSignal(x.Code, x.Path)).ToArray(), cancellationToken);
         return run;
     }
-develop
 
     public async Task<ApprovedRevision> ApproveAsync(
         Guid projectId, Guid actorId, Guid expectedToken, Guid validationRunId,
@@ -185,22 +139,6 @@ develop
         var project = await ProjectOwnerAccess.RequireAsync(db, projectId, actorId, cancellationToken);
         return await WithProjectReviewLockAsync(projectId, async () =>
         {
- rashmina-integration
-            if (expectedToken.HasValue)
-            {
-                throw new InvalidOperationException(
-                    "The draft no longer exists.");
-            }
-
-            // Create first draft.
-            draft = new ProjectDraft
-            {
-                ProjectId = projectId,
-                DraftJson = draftJson,
-                Version = 1,
-                ConcurrencyToken = Guid.NewGuid(),
-                UpdatedAtUtc = now
-
             var draft = await GetRequiredDraftAsync(projectId, expectedToken, cancellationToken);
             EnsureOpen(draft);
             var version = await GetCurrentVersionAsync(draft, cancellationToken);
@@ -221,7 +159,6 @@ develop
                 ValidationRunId = validation.Id,
                 ApprovedBy = actorId,
                 ApprovedAt = approvedAt
- develop
             };
             revision.SnapshotJson = JsonSerializer.Serialize(new ApprovedProjectSnapshot(
                 projectId, project.Name, project.Description, project.OwnerId, revision.Id,
@@ -282,11 +219,6 @@ develop
 
         async Task<ProjectDraft> PersistAsync()
         {
- rashmina-integration
-            // Check concurrent changes.
-            if (!expectedToken.HasValue ||
-                draft.ConcurrencyToken != expectedToken.Value)
-
             if (blueprint is not null)
                 await RequireConfirmationsAsync(projectId, blueprint, cancellationToken);
 
@@ -301,7 +233,6 @@ develop
                 db.ProjectDrafts.Add(draft);
             }
             else
- develop
             {
                 RequireToken(draft, expectedToken);
                 EnsureOpen(draft);
@@ -319,39 +250,7 @@ develop
                 draft.Version = checked(draft.Version + 1);
             }
 
-            // Update current draft.
             draft.DraftJson = draftJson;
- rashmina-integration
-            draft.Version++;
-            draft.ConcurrencyToken = Guid.NewGuid();
-            draft.UpdatedAtUtc = now;
-        }
-
-        // Find most recent historical revision.
-        var previousRevision = await _dbContext
-            .DesignDraftVersions
-            .AsNoTracking()
-            .Where(v => v.ProjectDraftId == draft.Id)
-            .OrderByDescending(v => v.Version)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        // Create new revision snapshot.
-        var revision = new DesignDraftVersion
-        {
-            ProjectDraftId = draft.Id,
-            ProjectId = projectId,
-            Version = draft.Version,
-            DraftJson = draft.DraftJson,
-            BlueprintJson = null,
-            BasedOnRevisionId = previousRevision?.Id,
-            SavedAt = now
-        };
-
-        _dbContext.DesignDraftVersions.Add(revision);
-
-        // Save draft and revision together.
-        await _dbContext.SaveChangesAsync(cancellationToken);
-
             RotateToken(draft);
             AddDraftVersion(draft, blueprintForVersion, blueprintJson);
             await PersistDraftAsync(cancellationToken);
@@ -383,7 +282,6 @@ develop
         if ((await CheckConfirmationsAsync(projectId, blueprint, cancellationToken)).Count != 0)
             throw new InvalidOperationException("Blueprint confirmation does not match the current project review record.");
     }
- develop
 
     private async Task<List<BlueprintValidationIssue>> CheckConfirmationsAsync(Guid projectId,
         BlueprintDocument blueprint, CancellationToken cancellationToken)
@@ -438,24 +336,6 @@ develop
         RequireToken(draft, expectedToken);
         return draft;
     }
-
-rashmina-integration
-    // TASK 3 - Resume latest draft.
-    public async Task<ProjectDraft?> ResumeAsync(
-        Guid projectId,
-        CancellationToken cancellationToken = default)
-    {
-        if (projectId == Guid.Empty)
-        {
-            throw new ArgumentException(
-                "Project ID is required.",
-                nameof(projectId));
-        }
-
-        return await _dbContext.ProjectDrafts
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                d => d.ProjectId == projectId,
 
     private Task<DesignDraftVersion> GetCurrentVersionAsync(ProjectDraft draft, CancellationToken cancellationToken) =>
         db.DesignDraftVersions.AsNoTracking().SingleAsync(
@@ -528,7 +408,6 @@ rashmina-integration
         {
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock({ProjectReviewLock.PostgreSqlKey(projectId)});",
- develop
                 cancellationToken);
             return;
         }
@@ -600,52 +479,5 @@ rashmina-integration
         {
             throw new ArgumentException("The draft must contain valid JSON.", nameof(draftJson), exception);
         }
-    }
-
-    // TASK 9 - Get all revision history.
-    public async Task<List<DesignDraftVersion>> GetHistoryAsync(
-        Guid projectId,
-        CancellationToken cancellationToken = default)
-    {
-        if (projectId == Guid.Empty)
-        {
-            throw new ArgumentException(
-                "Project ID is required.",
-                nameof(projectId));
-        }
-
-        return await _dbContext.DesignDraftVersions
-            .AsNoTracking()
-            .Where(v => v.ProjectId == projectId)
-            .OrderByDescending(v => v.Version)
-            .ToListAsync(cancellationToken);
-    }
-
-    // TASK 9 - Get a specific revision.
-    public async Task<DesignDraftVersion?> GetRevisionAsync(
-        Guid projectId,
-        int version,
-        CancellationToken cancellationToken = default)
-    {
-        if (projectId == Guid.Empty)
-        {
-            throw new ArgumentException(
-                "Project ID is required.",
-                nameof(projectId));
-        }
-
-        if (version < 1)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(version),
-                "Version must be greater than zero.");
-        }
-
-        return await _dbContext.DesignDraftVersions
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                v => v.ProjectId == projectId &&
-                     v.Version == version,
-                cancellationToken);
     }
 }

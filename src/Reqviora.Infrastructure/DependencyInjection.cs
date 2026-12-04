@@ -322,29 +322,6 @@ public static class DependencyInjection
             .AddScoped<IRequirementCandidateStore>(_ => new RequirementCandidateStore(connectionString,
                 databaseProvider.Equals("SqlServer", StringComparison.OrdinalIgnoreCase)))
             .AddScoped<IUnitOfWork, UnitOfWork>()
- rashmina-integration
-
-            // Rashmina - Project Draft Save / Resume (Task 3)
-            .AddScoped<ProjectDraftService>()
-
-            // Rashmina - Requirement Traceability (Task 4)
-            .AddScoped<RequirementFeatureService>()
-
-            // Rashmina - Feature and Screen Validation (Task 5)
-            .AddScoped<FeatureScreenService>()
-
-            // Rashmina - Navigation Validation (Task 5)
-            .AddScoped<NavigationEdgeService>()
-
-            // Rashmina - Blueprint Version History (Task 6)
-            .AddScoped<BlueprintVersionService>()
-
-            // Rashmina - Validation Runs & Findings (Task 7)
-            .AddScoped<ValidationRunService>()
-            // Rashmina - Approved Revision Snapshot (Task 8)
-            .AddScoped<ApprovedRevisionService>()
-            // Existing Team Services
-
             .AddScoped<ProjectDraftService>()
             .AddScoped<IValidationHealth, ValidationHealth>()
             .AddScoped<IAdminSystemHealth, AdminSystemHealth>()
@@ -357,7 +334,6 @@ public static class DependencyInjection
             .AddScoped<ProjectExportService>()
             .AddScoped<IMcpGrantService, McpGrantService>()
             .AddScoped<IExportDiagnosticsService, ExportDiagnosticsService>()
- develop
             .AddScoped<ITokenService, JwtTokenService>()
             .AddScoped<IEmailTransport, SmtpEmailTransport>()
             .AddScoped<IEmailService, EmailService>()

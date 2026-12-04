@@ -1,28 +1,6 @@
- rashmina-integration
-
-
- develop
 using Reqviora.Domain.Common;
 
 namespace Reqviora.Domain.Entities;
-
- rashmina-integration
-public sealed class DesignDraftVersion : BaseEntity
-{
-    public Guid ProjectDraftId { get; set; }
-
-    public Guid ProjectId { get; set; }
-
-    public int Version { get; set; }
-
-    public string DraftJson { get; set; } = "{}";
-
-    public string? BlueprintJson { get; set; }
-
-    public Guid? BasedOnRevisionId { get; set; }
-
-    public DateTime SavedAt { get; set; } = DateTime.UtcNow;
-}
 
 public sealed class DesignDraftVersion : BaseEntity, IBusinessReference
 {
@@ -60,4 +38,3 @@ public sealed record ScreenAction(
 
 public sealed record NavigationEdge(
     Guid DraftVersionId, string Id, string SourceScreenId, string TargetScreenId, string ActionId) : IDraftDesignRow;
- develop
