@@ -46,6 +46,8 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+      - name: Test read-only provider verification helpers
+        run: python3 .github/scripts/test-payhere-readback.py
       - name: Restore tools and dependencies
         run: |
           dotnet tool restore
