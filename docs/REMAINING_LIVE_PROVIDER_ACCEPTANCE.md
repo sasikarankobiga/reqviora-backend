@@ -1,0 +1,19 @@
+# Remaining live provider acceptance — 2026-12-04
+
+Backend develop 0e0f622 passed full post-merge CI (47276063968). Live AI run 47276379508 passed Gemini and Stitch generation/retrieval; Stitch HTML download failed HTTP 401. The failure is an authorization response, not evidence that the screen does not exist. Do not forward the Stitch key to asset hosts, bypass a login or claim import success. A provider-supported authorized asset mechanism is required. SDK issue https://github.com/google-labs-code/stitch-skills/issues/94 describes a related reported download problem; it does not prove the exact cause.
+
+## New independently selected acceptance tests
+
+In GitHub Settings > Environments > provider-verification, restrict deployments to develop and configure only authorized isolated test providers. Add secrets and variables through the UI, never in source or chat. In Actions > Input and SMTP provider acceptance (manual), choose develop and one provider.
+
+| Mode | Environment variables (non-secret) | Environment secrets |
+| --- | --- | --- |
+| ocr | OCR_ENDPOINT (full HTTPS recognition URL), OCR_PROVIDER, OCR_MODEL | OCR_API_KEY |
+| voice | VOICE_ENDPOINT (HTTPS OpenAI-compatible base URL ending in /), VOICE_MODEL (supports verbose_json) | VOICE_API_KEY |
+| smtp | SMTP_HOST, SMTP_PORT (STARTTLS port) | SMTP_USERNAME, SMTP_PASSWORD, SMTP_FROM_ADDRESS, SMTP_TEST_RECIPIENT |
+
+OCR uses a synthetic image-only PDF and checks expected text and evidence identity through the production adapter. Voice generates synthetic English and Tamil WAV files locally using eSpeak NG, then checks English keywords and Tamil-script output using the production adapter; this is a minimal language smoke, not accuracy certification. SMTP sends one clearly labelled synthetic message to an explicitly configured authorized test mailbox via TLS, with one attempt. Server acceptance does not prove inbox delivery; verify receipt separately. These tests do not create real user accounts, projects, billing or customer data. No provider credentials are supplied to the build or fixture-generation steps; no raw provider errors, inputs, or recipients are printed. Manual tests can consume quota. Ordinary CI skips the three tests.
+
+## Other release gates
+
+PayHere sandbox requires authorized merchant/API credentials and public HTTPS callback; private storage and ClamAV require a disposable staging environment. Legal policy/retention, destructive data processing, actual inbox receipt, full deployed browser acceptance, load and deployment rollback require owner/infrastructure verification. No destructive work is enabled here. Do not treat any unexecuted test as a pass.
