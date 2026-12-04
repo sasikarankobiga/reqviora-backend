@@ -108,6 +108,88 @@ public sealed class StitchDesignTests
         Assert.Equal(new[] { "create_project", "generate_screen_from_text", "generate_variants", "get_screen" }, calls);
     }
 
+    [Fact]
+    public async Task Asset_download_follows_only_allowlisted_redirects_and_accepts_plain_text_html()
+    {
+        var calls = 0;
+        using var client = new HttpClient(new Handler((request, _) =>
+        {
+            Assert.Null(request.Headers.Authorization);
+            Assert.False(request.Headers.Contains("X-Goog-Api-Key"));
+            calls++;
+            if (calls == 1)
+            {
+                Assert.Equal("contribution.usercontent.google.com", request.RequestUri!.Host);
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri("https://storage.googleapis.com/fixture/index.html?signature=test");
+                return Task.FromResult(redirect);
+            }
+            Assert.Equal("storage.googleapis.com", request.RequestUri!.Host);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<h1>Library</h1>", Encoding.UTF8, "text/plain")
+            });
+        }));
+        var html = await StitchDesignService.DownloadHtmlAsync(client,
+            "https://contribution.usercontent.google.com/download?signature=fixture", default);
+        Assert.Equal("<h1>Library</h1>", html);
+        Assert.Equal(2, calls);
+    }
+
+    [Theory]
+    [InlineData("https://accounts.google.com/ServiceLogin?secret=fixture", "SIGN_IN_REQUIRED")]
+    [InlineData("https://unknown.example/secret", "UNSUPPORTED_HOST")]
+    [InlineData("http://storage.googleapis.com/fixture", "UNSUPPORTED_HOST")]
+    [InlineData("https://user@storage.googleapis.com/fixture", "UNSUPPORTED_HOST")]
+    [InlineData("https://storage.googleapis.com:8443/fixture", "UNSUPPORTED_HOST")]
+    public async Task Asset_download_blocks_unsafe_redirects_before_request(string target, string reason)
+    {
+        var calls = 0;
+        using var client = new HttpClient(new Handler((_, _) =>
+        {
+            calls++;
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri(target);
+            return Task.FromResult(redirect);
+        }));
+        var error = await Assert.ThrowsAsync<ExternalProviderException>(() =>
+            StitchDesignService.DownloadHtmlAsync(client, "https://storage.googleapis.com/fixture", default));
+        Assert.Equal("STITCH_ASSET_UNAVAILABLE", error.Code);
+        Assert.Equal($"Stitch HTML unavailable ({reason}).", error.Message);
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "text/html", "<h1>secret</h1>", "HTTP_403")]
+    [InlineData(HttpStatusCode.OK, "application/json", "{}", "UNSUPPORTED_CONTENT_TYPE")]
+    [InlineData(HttpStatusCode.OK, "text/plain", "private provider text", "NOT_HTML")]
+    public async Task Asset_download_reports_safe_failure_reason(HttpStatusCode status, string media, string body, string reason)
+    {
+        using var client = new HttpClient(new Handler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, media) })));
+        var error = await Assert.ThrowsAsync<ExternalProviderException>(() =>
+            StitchDesignService.DownloadHtmlAsync(client, "https://storage.googleapis.com/fixture?secret=fixture", default));
+        Assert.Equal("STITCH_ASSET_UNAVAILABLE", error.Code);
+        Assert.Equal($"Stitch HTML unavailable ({reason}).", error.Message);
+    }
+
+    [Fact]
+    public async Task Asset_redirect_loop_is_bounded()
+    {
+        var calls = 0;
+        using var client = new HttpClient(new Handler((_, _) =>
+        {
+            calls++;
+            var response = new HttpResponseMessage(HttpStatusCode.Found);
+            response.Headers.Location = new Uri("/fixture", UriKind.Relative);
+            return Task.FromResult(response);
+        }));
+        var error = await Assert.ThrowsAsync<ExternalProviderException>(() =>
+            StitchDesignService.DownloadHtmlAsync(client, "https://storage.googleapis.com/fixture", default));
+        Assert.Equal("Stitch HTML unavailable (REDIRECT_LIMIT).", error.Message);
+        Assert.Equal(4, calls);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests, "STITCH_HTTP_429")]
     [InlineData(HttpStatusCode.Forbidden, "STITCH_HTTP_403")]
