@@ -129,8 +129,7 @@ public sealed class StitchDesignService(StitchMcpClient mcp, IHttpClientFactory 
         CancellationToken ct)
     {
         var name = $"projects/{reference.ProviderProject}/screens/{reference.Screen}";
-        var result = await session.CallAsync("get_screen",
-            new { projectId = reference.ProviderProject, screenId = reference.Screen, name }, ct);
+        var result = await session.GetScreenAsync(reference.ProviderProject, reference.Screen, ct);
         if (result.GetProperty("name").GetString() != name) throw new JsonException();
         return result;
     }
