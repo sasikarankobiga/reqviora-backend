@@ -218,6 +218,47 @@ public sealed class AiAndTranscriptionHttpAdapterTests
         Assert.DoesNotContain("private transcript failure", exception.ToString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("gpt-transcribe", "auto", "json", "languages[]")]
+    [InlineData("gpt-4o-mini-transcribe", "auto", "json", "language")]
+    [InlineData("gpt-4o-transcribe", "auto", "json", "language")]
+    [InlineData("whisper-1", "auto", "verbose_json", "language")]
+    [InlineData("custom-model", "json", "json", "language")]
+    public async Task Transcription_selects_compatible_format_and_coarse_bounds(
+        string model, string format, string expected, string languageField)
+    {
+        var handler = new RecordingHandler(_ => Json(HttpStatusCode.OK, """{"text":"Library books"}"""));
+        var options = Configuration(1, 2000);
+        options.TranscriptionModel = model;
+        options.TranscriptionResponseFormat = format;
+        var voice = new OpenAiCompatibleVoiceTranscriber(Client(handler), Options.Create(options));
+        var bytes = Encoding.UTF8.GetBytes("audio");
+        var result = await voice.TranscribeAsync(VoiceRequest("en", bytes.Length), new MemoryStream(bytes));
+        var body = Assert.Single(handler.Bodies);
+        Assert.Contains("response_format", body, StringComparison.Ordinal);
+        Assert.Contains(expected, body, StringComparison.Ordinal);
+        Assert.Contains(languageField, body, StringComparison.Ordinal);
+        var segment = Assert.Single(result.Segments);
+        Assert.Equal(0, segment.StartMs);
+        Assert.Equal(2000, segment.EndMs);
+    }
+
+    [Theory]
+    [InlineData("gpt-4o-mini-transcribe", "verbose_json")]
+    [InlineData("custom-model", "text")]
+    public async Task Transcription_rejects_unsupported_format_before_network_call(string model, string format)
+    {
+        var handler = new RecordingHandler(_ => Json(HttpStatusCode.OK, "{}"));
+        var options = Configuration(1, 2000);
+        options.TranscriptionModel = model;
+        options.TranscriptionResponseFormat = format;
+        var voice = new OpenAiCompatibleVoiceTranscriber(Client(handler), Options.Create(options));
+        var bytes = Encoding.UTF8.GetBytes("audio");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            voice.TranscribeAsync(VoiceRequest("en", bytes.Length), new MemoryStream(bytes)));
+        Assert.Equal(0, handler.Calls);
+    }
+
     private static AIService Ai(HttpMessageHandler handler, int maxAttempts = 1, int maxCharacters = 2000) => new(
         Client(handler), Microsoft.Extensions.Options.Options.Create(Configuration(maxAttempts, maxCharacters)));
 
