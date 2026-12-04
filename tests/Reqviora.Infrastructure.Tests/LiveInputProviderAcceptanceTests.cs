@@ -42,6 +42,7 @@ public sealed class LiveInputProviderAcceptanceTests
         {
             Enabled = true, ApiKey = Required("VOICE_API_KEY"),
             Endpoint = Required("VOICE_ENDPOINT"), TranscriptionModel = Required("VOICE_MODEL"),
+            TranscriptionResponseFormat = Environment.GetEnvironmentVariable("VOICE_RESPONSE_FORMAT") is { Length: > 0 } format ? format : "auto",
             MaxAttempts = 1
         });
         if (!settings.Value.Endpoint.EndsWith("/", StringComparison.Ordinal))

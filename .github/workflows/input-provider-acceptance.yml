@@ -67,6 +67,7 @@ jobs:
           OCR_API_KEY: ${{ inputs.provider == 'ocr' && secrets.OCR_API_KEY || '' }}
           VOICE_ENDPOINT: ${{ inputs.provider == 'voice' && vars.VOICE_ENDPOINT || '' }}
           VOICE_MODEL: ${{ inputs.provider == 'voice' && vars.VOICE_MODEL || '' }}
+          VOICE_RESPONSE_FORMAT: ${{ inputs.provider == 'voice' && vars.VOICE_RESPONSE_FORMAT || '' }}
           VOICE_API_KEY: ${{ inputs.provider == 'voice' && secrets.VOICE_API_KEY || '' }}
           SMTP_HOST: ${{ inputs.provider == 'smtp' && vars.SMTP_HOST || '' }}
           SMTP_PORT: ${{ inputs.provider == 'smtp' && vars.SMTP_PORT || '' }}
