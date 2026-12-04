@@ -1,4 +1,3 @@
-
 using Reqviora.Domain.Common;
 
 namespace Reqviora.Domain.Entities;
@@ -17,10 +16,5 @@ public sealed class Project : AggregateRoot, IBusinessReference
     public string Integrations { get; set; } = string.Empty;
     public Guid OwnerId { get; set; }
 
- backup-rashmina-before-sync
-    // Links the project to its workspace
-    public Guid WorkspaceId { get; set; }
-
     public Guid? WorkspaceId { get; set; }
- develop
 }

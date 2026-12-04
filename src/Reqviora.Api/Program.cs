@@ -132,16 +132,12 @@ builder.Services.AddCors(options =>
 });
 
 builder.Services.AddApplication();
- backup-rashmina-before-sync
-builder.Services.AddInfrastructure(builder.Configuration);
-
 builder.Services.AddScoped<ReviewApiDecisionBoundary>();
 builder.Services.AddScoped<Reqviora.Api.Features.Authentication.EmailVerificationSender>();
 builder.Services.AddScoped<Reqviora.Api.Features.Privacy.PersonalExport>();
 builder.Services.AddScoped<Reqviora.Api.Features.AIUsage.AiAttemptQueries>();
 builder.Services.AddScoped<Reqviora.Infrastructure.Services.BillingReconciliation>();
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
- develop
 
 var app = builder.Build();
 

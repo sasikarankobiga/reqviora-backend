@@ -1,13 +1,9 @@
- backup-rashmina-before-sync
-
-
 using System.Text;
 using System.Text.Json;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
- develop
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,27 +39,6 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(
         this IServiceCollection services,
- backup-rashmina-before-sync
-        IConfiguration configuration)
-    {
-        var connectionString =
-            configuration.GetConnectionString("DefaultConnection")
-            ?? throw new InvalidOperationException(
-                "Connection string 'DefaultConnection' not found.");
-
-        services.AddDbContext<ReqvioraDbContext>(options =>
-            options.UseSqlServer(connectionString));
-
-        services.AddSingleton<IUserRepository, UserRepository>();
-        services.AddSingleton<IProjectRepository, ProjectRepository>();
-        services.AddScoped<IUnitOfWork, UnitOfWork>();
-        services.AddScoped<ITokenService, JwtTokenService>();
-        services.AddScoped<IEmailService, EmailService>();
-        services.AddScoped<IFileStorageService, FileStorageService>();
-        services.AddScoped<IAIService, AIService>();
-
-        return services;
-
         IConfiguration configuration,
         IHostEnvironment environment)
     {
@@ -373,6 +348,5 @@ public static class DependencyInjection
                 ? provider.GetRequiredService<SupabaseFileStorageService>()
                 : provider.GetRequiredService<FileStorageService>())
             .AddScoped<StorageOrphanReview>();
-develop
     }
 }
