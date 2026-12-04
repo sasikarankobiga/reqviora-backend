@@ -118,8 +118,9 @@ public sealed class LiveProviderAcceptanceTests(ITestOutputHelper output)
                     var candidate = exception.Message[prefix.Length..^2];
                     if (candidate is "MISSING_URL" or "SIGN_IN_REQUIRED" or "UNSUPPORTED_HOST" or
                         "REDIRECT_LIMIT" or "INVALID_REDIRECT" or "UNSUPPORTED_CONTENT_TYPE" or "NOT_HTML" ||
-                        (candidate.Length == 8 && candidate.StartsWith("HTTP_", StringComparison.Ordinal) &&
-                            candidate[5..].All(char.IsAsciiDigit)))
+                        (candidate.Length >= 8 && candidate.StartsWith("HTTP_", StringComparison.Ordinal) &&
+                            candidate[5..8].All(char.IsAsciiDigit) &&
+                            candidate[8..] is "" or "_LINK_MISSING" or "_LINK_UNCHANGED" or "_AFTER_REFRESH"))
                         reason = "; " + candidate;
                 }
             }

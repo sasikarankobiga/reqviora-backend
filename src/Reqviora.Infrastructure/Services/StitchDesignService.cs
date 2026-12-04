@@ -71,62 +71,19 @@ public sealed class StitchDesignService(StitchMcpClient mcp, IHttpClientFactory 
         return mcp.ExecuteAsync(async (session, token) =>
         {
             var screen = await GetAsync(session, reference, token);
-            var value = screen.TryGetProperty("htmlCode", out var asset) && asset.ValueKind == JsonValueKind.Object &&
-                asset.TryGetProperty("downloadUrl", out var url) && url.ValueKind == JsonValueKind.String
-                ? url.GetString() : null;
             using var assets = clients.CreateClient("StitchAssets");
-            var html = await DownloadHtmlAsync(assets, value, token);
+            var html = await StitchHtmlAssetClient.ReadAsync(assets, HtmlUrl(screen), async refreshToken =>
+                HtmlUrl(await GetAsync(session, reference, refreshToken)), token);
             var key = Convert.ToHexStringLower(SHA256.HashData(
                 Encoding.UTF8.GetBytes($"{projectId:N}/{reference.ProviderProject}/{reference.Screen}")))[..24];
             return await MapHtmlAsync(key, Title(screen), html, token);
         }, ct);
     }
 
-    // Redirects are resolved manually. The configured client has no automatic redirects, cookies,
-    // credentials or loggers; neither signed URLs nor provider response bodies are exposed.
-    internal static async Task<string> DownloadHtmlAsync(HttpClient assets, string? value, CancellationToken ct)
-    {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri))
-            throw AssetFailure("MISSING_URL");
-        for (var hop = 0; hop <= 3; hop++)
-        {
-            if (!AllowedAssetUri(uri))
-                throw AssetFailure(uri.IdnHost == "accounts.google.com" ? "SIGN_IN_REQUIRED" : "UNSUPPORTED_HOST");
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.Accept.ParseAdd("text/html");
-            request.Headers.Accept.ParseAdd("application/octet-stream");
-            request.Headers.Accept.ParseAdd("text/plain;q=0.8");
-            using var response = await assets.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308)
-            {
-                if (hop == 3) throw AssetFailure("REDIRECT_LIMIT");
-                var location = response.Headers.Location;
-                if (location is null || !Uri.TryCreate(uri, location, out var next))
-                    throw AssetFailure("INVALID_REDIRECT");
-                uri = next;
-                continue;
-            }
-            if (!response.IsSuccessStatusCode)
-                throw AssetFailure($"HTTP_{(int)response.StatusCode}");
-            var media = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
-            if (media is not ("text/html" or "application/octet-stream" or "text/plain"))
-                throw AssetFailure("UNSUPPORTED_CONTENT_TYPE");
-            var html = await ExternalProviderProtocol.ReadBoundedAsync(response.Content, "Stitch", 500_000, ct);
-            // Some storage endpoints label HTML as plain text. Do not accept arbitrary text or JSON.
-            if (!html.TrimStart().StartsWith('<'))
-                throw AssetFailure("NOT_HTML");
-            return html;
-        }
-        throw AssetFailure("REDIRECT_LIMIT");
-    }
-
-    private static bool AllowedAssetUri(Uri uri) =>
-        uri.IsAbsoluteUri && uri.Scheme == "https" && uri.IsDefaultPort && uri.UserInfo.Length == 0 &&
-        uri.IdnHost is ("storage.googleapis.com" or "stitch.googleapis.com" or "stitch.google.com" or
-            "stitch.withgoogle.com" or "contribution.usercontent.google.com");
-
-    private static ExternalProviderException AssetFailure(string reason) =>
-        new("STITCH_ASSET_UNAVAILABLE", $"Stitch HTML unavailable ({reason}).");
+    private static string? HtmlUrl(JsonElement screen) =>
+        screen.TryGetProperty("htmlCode", out var asset) && asset.ValueKind == JsonValueKind.Object &&
+        asset.TryGetProperty("downloadUrl", out var url) && url.ValueKind == JsonValueKind.String
+            ? url.GetString() : null;
 
     public static async Task<StitchStudioScreen> MapHtmlAsync(string key, string title, string html, CancellationToken ct)
     {
