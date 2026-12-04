@@ -7,7 +7,7 @@ using Reqviora.Infrastructure.Services;
 
 namespace Reqviora.Infrastructure.Tests;
 
-public sealed class StitchDesignTests
+public sealed partial class StitchDesignTests
 {
     [Theory]
     [InlineData("name", false)]

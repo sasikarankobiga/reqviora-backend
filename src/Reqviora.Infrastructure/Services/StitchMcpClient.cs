@@ -135,6 +135,46 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
             return await CallAsync("get_screen", arguments, ct);
         }
 
+        // Newer Stitch servers expose authenticated file downloads via MCP.
+        // The name comes only from the verified screen response, never from a client URL.
+        internal async Task<string?> TryDownloadHtmlAsync(JsonElement screen, CancellationToken ct)
+        {
+            if (!screen.TryGetProperty("htmlCode", out var asset) || asset.ValueKind != JsonValueKind.Object ||
+                !asset.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(name.GetString()))
+                return null;
+
+            var resource = name.GetString()!;
+            if (resource.Length > 512 || resource.Split('/').Any(segment =>
+                    segment.Length == 0 || segment is "." or ".." ||
+                    segment.Any(character => !char.IsAsciiLetterOrDigit(character) &&
+                        character is not ('-' or '_' or '.'))))
+                throw InvalidResponse();
+
+            var tools = await ListToolDefinitionsAsync(ct);
+            var matches = tools.Where(tool => tool.GetProperty("name").GetString() == "download_file").ToArray();
+            if (matches.Length == 0) return null;
+            if (matches.Length != 1 ||
+                !matches[0].TryGetProperty("inputSchema", out var schema) ||
+                !schema.TryGetProperty("properties", out var properties) ||
+                properties.ValueKind != JsonValueKind.Object ||
+                !properties.TryGetProperty("name", out var property) ||
+                property.ValueKind != JsonValueKind.Object ||
+                !property.TryGetProperty("type", out var type) || type.GetString() != "string" ||
+                (schema.TryGetProperty("required", out var required) &&
+                    (required.ValueKind != JsonValueKind.Array ||
+                     required.EnumerateArray().Any(value => value.ValueKind != JsonValueKind.String ||
+                         value.GetString() != "name"))))
+                throw new ExternalProviderException("STITCH_ASSET_UNAVAILABLE", "Stitch file download contract is unsupported.");
+
+            var result = await CallAsync("download_file", new { name = resource }, ct);
+            if (!result.TryGetProperty("html", out var html) || html.ValueKind != JsonValueKind.String ||
+                html.GetString() is not { Length: > 0 and <= 500_000 } value ||
+                !value.TrimStart().StartsWith('<'))
+                throw new ExternalProviderException("STITCH_ASSET_UNAVAILABLE", "Stitch returned no usable HTML file.");
+            return value;
+        }
+
         private static ExternalProviderException UnsupportedScreenSchema() =>
             new("STITCH_SCREEN_SCHEMA_UNSUPPORTED", "Stitch screen retrieval contract is unsupported.");
 
