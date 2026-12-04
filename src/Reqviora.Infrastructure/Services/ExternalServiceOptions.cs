@@ -57,6 +57,7 @@ public sealed class AiJobOptions
 {
     public const string SectionName = "AIJobs";
     public int PollIntervalMilliseconds { get; set; } = 1000;
+    public int MaxIdlePollIntervalMilliseconds { get; set; } = 5000;
     public int LeaseSeconds { get; set; } = 180;
     public int MaxAttempts { get; set; } = 3;
     public int BaseRetrySeconds { get; set; } = 2;

@@ -11,7 +11,8 @@ public sealed class PersistentAiJobService(
     ReqvioraDbContext db,
     IOptions<AiOptions> aiOptions,
     IOptions<AiJobOptions> jobOptions,
-    TimeProvider clock) : IAIJobQueue
+    TimeProvider clock,
+    AiWorkerSignal? signal = null) : IAIJobQueue
 {
     public async Task<AiJobEnqueueResult> EnqueueAsync(
         Guid ownerId,
@@ -45,6 +46,7 @@ public sealed class PersistentAiJobService(
             CreatedAt = now
         };
         var (persisted, created) = await repository.GetOrCreateAsync(job, cancellationToken);
+        if (created) signal?.NotifyWorkAvailable();
         return new AiJobEnqueueResult(ToStatus(persisted), created);
     }
 
