@@ -6,7 +6,7 @@ using Xunit.Sdk;
 
 namespace Reqviora.Infrastructure.Tests;
 
-// These tests are never enabled by ordinary CI. All inputs are synthetic.
+// External provider tests are opt-in. CI enables only the OCR adapter test against its own isolated gateway.
 public sealed class LiveInputProviderAcceptanceTests
 {
     [LiveProviderFact("ocr")]
@@ -18,6 +18,9 @@ public sealed class LiveInputProviderAcceptanceTests
             ApiKey = Required("OCR_API_KEY"), Provider = Required("OCR_PROVIDER"),
             Model = Required("OCR_MODEL"), MaxAttempts = 1
         });
+        var localFixture = Environment.GetEnvironmentVariable("REQVIORA_LOCAL_OCR_FIXTURE") == "1";
+        if (localFixture && settings.Value.Endpoint != "https://127.0.0.1:8443/recognize")
+            throw new XunitException("Local OCR acceptance requires the isolated loopback gateway.");
         using var http = Client(settings.Value.Endpoint);
         var service = new HttpDocumentOcrProvider(http, settings);
         await SafeStage("OCR scanned PDF", async ct =>
@@ -33,6 +36,21 @@ public sealed class LiveInputProviderAcceptanceTests
                 result.Segments.Any(segment => segment.Evidence.SourceId != input.UploadedFileId.ToString("D")))
                 throw new InvalidDataException();
         });
+        if (localFixture)
+        {
+            await SafeStage("Local Tamil OCR scanned PDF", async ct =>
+            {
+                using var file = File.OpenRead(Fixture("tamil.pdf"));
+                var input = new DocumentInputRequest(Guid.NewGuid(), Guid.NewGuid(),
+                    "tamil.pdf", "application/pdf", file.Length);
+                var result = await service.RecognizeAsync(input, file, ct);
+                var text = string.Join(" ", result.Segments.Select(segment => segment.Text));
+                if (result.UploadedFileId != input.UploadedFileId ||
+                    text.Count(c => c is >= '\u0B80' and <= '\u0BFF') < 5 ||
+                    result.Segments.Any(segment => segment.Evidence.SourceId != input.UploadedFileId.ToString("D")))
+                    throw new InvalidDataException();
+            });
+        }
     }
 
     [LiveProviderFact("voice")]
