@@ -71,10 +71,15 @@ public sealed class StitchDesignService(StitchMcpClient mcp, IHttpClientFactory 
         return mcp.ExecuteAsync(async (session, token) =>
         {
             var screen = await GetAsync(session, reference, token);
-            using var assets = clients.CreateClient("StitchAssets");
-            // The asset client validates each redirect. Only the MCP session can refresh the link.
-            var html = await StitchHtmlAssetClient.ReadAsync(assets, HtmlUrl(screen), async refreshToken =>
-                HtmlUrl(await GetAsync(session, reference, refreshToken)), token);
+            // Prefer authenticated MCP file retrieval when advertised by the provider.
+            // Older servers retain the bounded, credential-free signed URL path.
+            var html = await session.TryDownloadHtmlAsync(screen, token);
+            if (html is null)
+            {
+                using var assets = clients.CreateClient("StitchAssets");
+                html = await StitchHtmlAssetClient.ReadAsync(assets, HtmlUrl(screen), async refreshToken =>
+                    HtmlUrl(await GetAsync(session, reference, refreshToken)), token);
+            }
             var key = Convert.ToHexStringLower(SHA256.HashData(
                 Encoding.UTF8.GetBytes($"{projectId:N}/{reference.ProviderProject}/{reference.Screen}")))[..24];
             return await MapHtmlAsync(key, Title(screen), html, token);
