@@ -17,3 +17,9 @@ OCR uses a synthetic image-only PDF and checks expected text and evidence identi
 ## Other release gates
 
 PayHere sandbox requires authorized merchant/API credentials and public HTTPS callback; private storage and ClamAV require a disposable staging environment. Legal policy/retention, destructive data processing, actual inbox receipt, full deployed browser acceptance, load and deployment rollback require owner/infrastructure verification. No destructive work is enabled here. Do not treat any unexecuted test as a pass.
+
+## OCR reliability follow-up
+The HTTP OCR adapter now bounds the complete provider response to 2,000,000 decoded characters before JSON parsing, rejects duplicate JSON properties and excessive nesting, and applies the configured timeout through response-body reading. Malformed provider JSON is reported without retaining provider details. An ambiguous timeout is not automatically replayed, while explicit existing transient-status retry behavior is preserved. These changes do not establish live OCR provider acceptance.
+
+## Stitch SDK source review
+Google's official SDK implementation [content-handler.ts](https://github.com/google-labs-code/stitch-sdk/blob/main/packages/sdk/src/content-handler.ts) fetches the signed artifact URL directly, without adding API-key or OAuth credentials, and recommends re-fetching the screen for a fresh signed URL on failure. REQVIORA already retrieves the screen immediately before import. The SDK [auth.ts](https://github.com/google-labs-code/stitch-sdk/blob/main/packages/sdk/src/auth.ts) supports API-key or OAuth authentication for Google API clients, not a documented authorization solution for an artifact URL returning HTTP 401. A supported signed URL or provider-authorized artifact access is required; do not send secrets to the asset host or bypass login.

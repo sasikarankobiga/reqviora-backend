@@ -52,6 +52,60 @@ public sealed class HttpDocumentOcrProviderTests
             Request("pdf"), new MemoryStream(Encoding.UTF8.GetBytes("pdf"))));
     }
 
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("{\"pages\":[{\"pageNumber\":2147483648,\"text\":\"private response\"}]}")]
+    [InlineData("{\"pages\":[{\"pageNumber\":1,\"pageNumber\":2,\"text\":\"private response\"}]}")]
+    public async Task Malformed_provider_response_is_sanitized_and_not_retried(string payload)
+    {
+        var handler = new SequenceHandler(HttpStatusCode.OK, payload);
+        var error = await Assert.ThrowsAsync<DocumentOcrException>(() => Service(handler).RecognizeAsync(
+            Request("pdf"), new MemoryStream(Encoding.UTF8.GetBytes("pdf"))));
+        Assert.Equal("OCR provider returned an invalid response.", error.Message);
+        Assert.Null(error.InnerException);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Oversized_provider_response_is_rejected_before_json_parsing()
+    {
+        var handler = new SequenceHandler(HttpStatusCode.OK,
+            "{\"pages\":[],\"extra\":\"" + new string('x', 2_000_001) + "\"}");
+        var error = await Assert.ThrowsAsync<DocumentOcrException>(() => Service(handler).RecognizeAsync(
+            Request("pdf"), new MemoryStream(Encoding.UTF8.GetBytes("pdf"))));
+        Assert.Equal("OCR response is empty or exceeds the response limit.", error.Message);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Ambiguous_provider_timeout_is_not_replayed()
+    {
+        var handler = new TimeoutHandler();
+        var error = await Assert.ThrowsAsync<DocumentOcrException>(() => Service(handler).RecognizeAsync(
+            Request("pdf"), new MemoryStream(Encoding.UTF8.GetBytes("pdf"))));
+        Assert.Equal("OCR provider timed out.", error.Message);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_is_preserved()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service(new TimeoutHandler()).RecognizeAsync(
+            Request("pdf"), new MemoryStream(Encoding.UTF8.GetBytes("pdf")), cts.Token));
+    }
+
+    private sealed class TimeoutHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            throw new TaskCanceledException("Simulated ambiguous provider timeout");
+        }
+    }
+
     private static DocumentInputRequest Request(string content) => new(
         Guid.NewGuid(), Guid.NewGuid(), "scan.pdf", "application/pdf", Encoding.UTF8.GetByteCount(content));
 
