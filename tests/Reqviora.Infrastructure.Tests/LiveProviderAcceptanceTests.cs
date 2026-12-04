@@ -107,7 +107,23 @@ public sealed class LiveProviderAcceptanceTests(ITestOutputHelper output)
             var code = exception.Code;
             if (code.Length > 80 || code.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_'))
                 code = "UNCLASSIFIED";
-            throw new XunitException(stage + ": FAIL (" + code + ")");
+            // Only the fixed diagnostic vocabulary (or a numeric HTTP status) may leave the test.
+            var reason = "";
+            if (code == "STITCH_ASSET_UNAVAILABLE")
+            {
+                const string prefix = "Stitch HTML unavailable (";
+                if (exception.Message.StartsWith(prefix, StringComparison.Ordinal) &&
+                    exception.Message.EndsWith(").", StringComparison.Ordinal))
+                {
+                    var candidate = exception.Message[prefix.Length..^2];
+                    if (candidate is "MISSING_URL" or "SIGN_IN_REQUIRED" or "UNSUPPORTED_HOST" or
+                        "REDIRECT_LIMIT" or "INVALID_REDIRECT" or "UNSUPPORTED_CONTENT_TYPE" or "NOT_HTML" ||
+                        (candidate.Length == 8 && candidate.StartsWith("HTTP_", StringComparison.Ordinal) &&
+                            candidate[5..].All(char.IsAsciiDigit)))
+                        reason = "; " + candidate;
+                }
+            }
+            throw new XunitException(stage + ": FAIL (" + code + reason + ")");
         }
         catch (Exception)
         {
