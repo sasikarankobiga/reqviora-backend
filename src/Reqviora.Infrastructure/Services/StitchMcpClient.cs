@@ -87,21 +87,56 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
             throw InvalidResponse();
         }
 
-        internal async Task<string[]> ListToolsAsync(CancellationToken ct)
+        internal async Task<string[]> ListToolsAsync(CancellationToken ct) =>
+            (await ListToolDefinitionsAsync(ct)).Select(tool => tool.GetProperty("name").GetString())
+                .OfType<string>().ToArray();
+
+        private async Task<JsonElement[]> ListToolDefinitionsAsync(CancellationToken ct)
         {
-            var names = new List<string>();
+            var tools = new List<JsonElement>();
             string? cursor = null;
             for (var page = 0; page < 5; page++)
             {
                 var result = await RequestAsync("tools/list",
                     cursor is null ? new { } : new { cursor }, ct);
-                names.AddRange(result.GetProperty("tools").EnumerateArray()
-                    .Select(tool => tool.GetProperty("name").GetString()).OfType<string>());
+                tools.AddRange(result.GetProperty("tools").EnumerateArray());
                 if (!result.TryGetProperty("nextCursor", out var next) || (cursor = next.GetString()) is null)
-                    return names.ToArray();
+                    return tools.ToArray();
             }
             throw InvalidResponse();
         }
+
+        // Stitch has published both name-only and legacy ID-based get_screen contracts.
+        // Use the current server's schema; never send undeclared arguments.
+        internal async Task<JsonElement> GetScreenAsync(string projectId, string screenId, CancellationToken ct)
+        {
+            var tools = await ListToolDefinitionsAsync(ct);
+            var matches = tools.Where(tool => tool.GetProperty("name").GetString() == "get_screen").ToArray();
+            if (matches.Length != 1 ||
+                !matches[0].TryGetProperty("inputSchema", out var schema) ||
+                !schema.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object)
+                throw UnsupportedScreenSchema();
+
+            var required = schema.TryGetProperty("required", out var list)
+                ? list.EnumerateArray().Select(value => value.GetString()).ToHashSet(StringComparer.Ordinal)
+                : new HashSet<string?>(StringComparer.Ordinal);
+            var arguments = new Dictionary<string, string>(StringComparer.Ordinal);
+            var hasName = properties.TryGetProperty("name", out _);
+            if (hasName)
+                arguments.Add("name", $"projects/{projectId}/screens/{screenId}");
+            if ((!hasName || required.Contains("projectId")) && properties.TryGetProperty("projectId", out _))
+                arguments.Add("projectId", projectId);
+            if ((!hasName || required.Contains("screenId")) && properties.TryGetProperty("screenId", out _))
+                arguments.Add("screenId", screenId);
+            if ((!hasName && !(arguments.ContainsKey("projectId") && arguments.ContainsKey("screenId"))) ||
+                required.Any(key => key is null || !arguments.ContainsKey(key)))
+                throw UnsupportedScreenSchema();
+
+            return await CallAsync("get_screen", arguments, ct);
+        }
+
+        private static ExternalProviderException UnsupportedScreenSchema() =>
+            new("STITCH_SCREEN_SCHEMA_UNSUPPORTED", "Stitch screen retrieval contract is unsupported.");
 
         private async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct, bool trackUsage = false)
         {

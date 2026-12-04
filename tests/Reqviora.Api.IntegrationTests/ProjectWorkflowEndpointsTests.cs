@@ -1616,7 +1616,15 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             if (method == "tools/call" && root.GetProperty("params").GetProperty("arguments")
                 .TryGetProperty("prompt", out var prompt) && prompt.GetString() == "quota-fixture")
                 return new(HttpStatusCode.TooManyRequests);
+            if (method == "tools/call" && root.GetProperty("params").GetProperty("name").GetString() == "get_screen")
+            {
+                var arguments = root.GetProperty("params").GetProperty("arguments");
+                Assert.Single(arguments.EnumerateObject());
+                Assert.Equal("projects/p-1/screens/s-1", arguments.GetProperty("name").GetString());
+            }
             var result = method == "initialize" ? """{"protocolVersion":"2025-03-26"}""" :
+                method == "tools/list" ?
+                    """{"tools":[{"name":"get_screen","inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}]}""" :
                 root.GetProperty("params").GetProperty("name").GetString() switch
                 {
                     "create_project" => """{"structuredContent":{"name":"projects/p-1"}}""",
