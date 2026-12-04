@@ -10,10 +10,11 @@ namespace Reqviora.Infrastructure.Tests;
 public sealed class StitchDesignTests
 {
     [Theory]
-    [InlineData("name")]
-    [InlineData("ids")]
-    [InlineData("legacy")]
-    public async Task Uses_google_tools_and_returns_project_scoped_editable_components(string schemaKind)
+    [InlineData("name", false)]
+    [InlineData("ids", false)]
+    [InlineData("legacy", false)]
+    [InlineData("name", true)]
+    public async Task Uses_google_tools_and_returns_project_scoped_editable_components(string schemaKind, bool refresh)
     {
         var calls = new List<string>();
         var handler = new Handler(async (request, ct) =>
@@ -76,8 +77,7 @@ public sealed class StitchDesignTests
                     """{"structuredContent":{"outputComponents":[{"design":{"screens":[{"name":"projects/p-1/screens/s-1","title":"Library"}]}}]}}""", sse: true),
                 "generate_variants" => Rpc(id,
                     """{"structuredContent":{"outputComponents":[{"design":{"screens":[{"name":"projects/p-1/screens/s-2","title":"Library variant"}]}}]}}"""),
-                "get_screen" => Rpc(id,
-                    """{"content":[{"type":"text","text":"{\"name\":\"projects/p-1/screens/s-1\",\"title\":\"Library\",\"htmlCode\":{\"downloadUrl\":\"https://storage.googleapis.com/fixture/index.html\"}}"}]}"""),
+                "get_screen" => ScreenResponse(id, calls.Count(value => value == "get_screen")),
                 _ => throw new InvalidOperationException()
             };
         });
@@ -85,6 +85,11 @@ public sealed class StitchDesignTests
         {
             Assert.Equal("storage.googleapis.com", request.RequestUri!.Host);
             Assert.False(request.Headers.Contains("X-Goog-Api-Key"));
+            Assert.False(request.Headers.Contains("Mcp-Session-Id"));
+            Assert.Null(request.Headers.Authorization);
+            Assert.False(request.Headers.Contains("Cookie"));
+            if (refresh && request.RequestUri.Query == "?revision=1")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("""<h1>Library</h1><input type=search placeholder="Search books"><button onclick="bad()">Open</button><script>secret()</script>""",
@@ -105,7 +110,9 @@ public sealed class StitchDesignTests
         Assert.Equal(new[] { "Header", "Search", "Button" }, imported.Elements);
         Assert.Equal("Search books", imported.Properties["Search"].Label);
         Assert.Equal("Open", imported.Properties["Button"].Label);
-        Assert.Equal(new[] { "create_project", "generate_screen_from_text", "generate_variants", "get_screen" }, calls);
+        var expected = new List<string> { "create_project", "generate_screen_from_text", "generate_variants", "get_screen" };
+        if (refresh) expected.Add("get_screen");
+        Assert.Equal(expected, calls);
     }
 
     [Fact]
@@ -130,7 +137,7 @@ public sealed class StitchDesignTests
                 Content = new StringContent("<h1>Library</h1>", Encoding.UTF8, "text/plain")
             });
         }));
-        var html = await StitchDesignService.DownloadHtmlAsync(client,
+        var html = await StitchHtmlAssetClient.ReadAsync(client,
             "https://contribution.usercontent.google.com/download?signature=fixture", default);
         Assert.Equal("<h1>Library</h1>", html);
         Assert.Equal(2, calls);
@@ -153,7 +160,7 @@ public sealed class StitchDesignTests
             return Task.FromResult(redirect);
         }));
         var error = await Assert.ThrowsAsync<ExternalProviderException>(() =>
-            StitchDesignService.DownloadHtmlAsync(client, "https://storage.googleapis.com/fixture", default));
+            StitchHtmlAssetClient.ReadAsync(client, "https://storage.googleapis.com/fixture", default));
         Assert.Equal("STITCH_ASSET_UNAVAILABLE", error.Code);
         Assert.Equal($"Stitch HTML unavailable ({reason}).", error.Message);
         Assert.Equal(1, calls);
@@ -168,7 +175,7 @@ public sealed class StitchDesignTests
         using var client = new HttpClient(new Handler((_, _) =>
             Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, media) })));
         var error = await Assert.ThrowsAsync<ExternalProviderException>(() =>
-            StitchDesignService.DownloadHtmlAsync(client, "https://storage.googleapis.com/fixture?secret=fixture", default));
+            StitchHtmlAssetClient.ReadAsync(client, "https://storage.googleapis.com/fixture?secret=fixture", default));
         Assert.Equal("STITCH_ASSET_UNAVAILABLE", error.Code);
         Assert.Equal($"Stitch HTML unavailable ({reason}).", error.Message);
     }
@@ -185,7 +192,7 @@ public sealed class StitchDesignTests
             return Task.FromResult(response);
         }));
         var error = await Assert.ThrowsAsync<ExternalProviderException>(() =>
-            StitchDesignService.DownloadHtmlAsync(client, "https://storage.googleapis.com/fixture", default));
+            StitchHtmlAssetClient.ReadAsync(client, "https://storage.googleapis.com/fixture", default));
         Assert.Equal("Stitch HTML unavailable (REDIRECT_LIMIT).", error.Message);
         Assert.Equal(4, calls);
     }
@@ -222,6 +229,17 @@ public sealed class StitchDesignTests
         Assert.Equal(code, error.Code);
         Assert.DoesNotContain("private provider details", error.Message);
         Assert.Equal(3, calls);
+    }
+
+    private static HttpResponseMessage ScreenResponse(int id, int read)
+    {
+        var screen = JsonSerializer.Serialize(new
+        {
+            name = "projects/p-1/screens/s-1",
+            title = "Library",
+            htmlCode = new { downloadUrl = $"https://storage.googleapis.com/fixture/index.html?revision={read}" }
+        });
+        return Rpc(id, JsonSerializer.Serialize(new { content = new[] { new { type = "text", text = screen } } }));
     }
 
     private static HttpResponseMessage Rpc(int id, string result, bool sse = false)

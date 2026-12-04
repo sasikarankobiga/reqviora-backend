@@ -11,6 +11,8 @@ Environment variable overrides use `RateLimiting__AiRequestsPerMinute` and `Rate
 
 AI job creation, builder-assist creation, requirement extraction, voice transcription and Blueprint generation share the AI submission window. Existing job polling and cancellation do not consume this dedicated window (the general API limit still applies). Modern and legacy Stitch routes share the existing Stitch window. Limits count requests, including failed requests and idempotent replays, not tokens or paid credits. Rejection is HTTP 429 with Retry-After when the limiter supplies it. Do not automatically retry an ambiguous provider operation.
 
+The API exposes `Retry-After` through CORS to the configured frontend origins. A browser client can use the header to determine when to re-enable a manual retry.
+
 Cloud OCR uses the AI submission window. The provider transports own their retry budgets. A durable job does not requeue a transport failure, a paid request with an ambiguous provider deadline, or an invalid result. An interrupted worker lease can still be recovered.
 
 ## Durable completion usage
