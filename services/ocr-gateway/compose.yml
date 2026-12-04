@@ -1,0 +1,21 @@
+services:
+  ocr:
+    build: .
+    ports:
+      - "127.0.0.1:8443:8443"
+    environment:
+      OCR_GATEWAY_TOKEN: ${OCR_GATEWAY_TOKEN:?Set an authorized secret token}
+      OCR_TLS_CERT: /run/ocr/tls.crt
+      OCR_TLS_KEY: /run/ocr/tls.key
+    volumes:
+      - ${OCR_TLS_CERT_FILE:?Set the TLS certificate path}:/run/ocr/tls.crt:ro
+      - ${OCR_TLS_KEY_FILE:?Set the TLS private key path}:/run/ocr/tls.key:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 64
+    restart: unless-stopped

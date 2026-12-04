@@ -1,0 +1,7 @@
+# Studio-to-Blueprint structural mapping
+
+POST /api/projects/{projectId}/blueprints/map-studio with expectedConcurrencyToken and links: [{screenId, feature, requirementIds}]. Save Studio draft first. Each exact screen/feature pair needs explicit confirmed requirement IDs from the project review API. The server loads those records and uses the existing SaveDesignAsync review lock, versioning and authorization. No automatic confirmation or approval.
+
+Projection maps saved screens, feature traceability, component labels/types and navigation links, target platforms, and structural behavior actions. Blueprint v1 has only eight component types and five action types: advanced Studio types use a Container or List representation with original kind metadata; preview-only behaviors use structural update/openDialog actions with metadata, not actual execution. Unknown kinds or dangling sources fail rather than silently disappear. Original theme, assets, layout, component overrides and preview data remain in the original draft snapshot; the current Blueprint schema cannot represent all of them as first-class types. Editor changes invalidate the mapped Blueprint on ordinary draft save. Run normal validation and explicit approval after remapping. Existing guided-builder validation remains applicable.
+
+Frontend must call the endpoint after obtaining user-confirmed links; this is not yet wired into the Flutter UI. Existing API contracts remain unchanged.
