@@ -6,7 +6,12 @@ container="$1"
 work="$(mktemp -d "${RUNNER_TEMP:?}/reqviora-https.XXXXXX")"
 database="reqviora_acceptance_$(openssl rand -hex 12)"
 server_pid=''
+second_pid=''
 cleanup() {
+  if [[ -n "$second_pid" ]]; then
+    kill "$second_pid" 2>/dev/null || true
+    wait "$second_pid" 2>/dev/null || true
+  fi
   if [[ -n "$server_pid" ]]; then
     kill "$server_pid" 2>/dev/null || true
     wait "$server_pid" 2>/dev/null || true
@@ -75,3 +80,78 @@ preflight="$(curl "${curl_flags[@]}" --request OPTIONS --output /dev/null --dump
 grep -qiE '^access-control-allow-origin: https://localhost:3011[[:space:]]*$' "$work/cors.txt"
 grep -qiE '^access-control-allow-credentials: true[[:space:]]*$' "$work/cors.txt"
 echo "Isolated PostgreSQL HTTPS acceptance passed (live=$live ready=$ready admin=$is_unauthorized cors=$preflight)."
+
+
+# A second real Kestrel process shares this run's disposable database.
+(
+  cd src/Reqviora.Api
+  export ASPNETCORE_URLS=https://localhost:5267
+  exec dotnet bin/Release/net10.0/Reqviora.Api.dll
+) >"$work/api-second.log" 2>&1 &
+second_pid=$!
+second=https://localhost:5267
+second_live=000
+for _ in {1..30}; do
+  second_live="$(curl --cacert "$work/localhost.crt" --silent --max-time 8 --output /dev/null --write-out '%{http_code}' "$second/health/live" 2>/dev/null || true)"
+  [[ "$second_live" != 200 ]] || break
+  kill -0 "$second_pid"
+  sleep 1
+done
+[[ "$second_live" == 200 ]]
+[[ "$(curl --cacert "$work/localhost.crt" --silent --max-time 8 --output /dev/null --write-out '%{http_code}' "$second/health/ready")" == 200 ]]
+
+# Fresh database-clock window avoids any budget consumed by earlier checks.
+REQVIORA_ACCEPTANCE_DB="$database" python3 - "$work/localhost.crt" <<'PY'
+import concurrent.futures
+import os
+import ssl
+import subprocess
+import sys
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+context = ssl.create_default_context(cafile=sys.argv[1])
+origins = ("https://localhost:5266", "https://localhost:5267")
+
+def db_seconds():
+    return int(subprocess.check_output(
+        ["psql", "--dbname", os.environ["REQVIORA_ACCEPTANCE_DB"], "-At", "-c",
+         "SELECT floor(extract(epoch from clock_timestamp()))::bigint"],
+        text=True, timeout=5).strip())
+
+def malformed(index):
+    req = Request(origins[index % 2] + "/api/auth/login/challenge", data=b"{",
+                  headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urlopen(req, context=context, timeout=8) as response:
+            return response.status, None
+    except HTTPError as error:
+        with error:
+            return error.code, error.headers.get("Retry-After")
+
+start = db_seconds()
+for _ in range(70):
+    now = db_seconds()
+    if now // 60 > start // 60 and now % 60 <= 25:
+        break
+    time.sleep(1)
+else:
+    raise SystemExit("Could not enter a fresh database rate-limit window")
+window = now // 60
+with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+    results = list(pool.map(malformed, range(16)))
+if db_seconds() // 60 != window:
+    raise SystemExit("Fixture crossed its database rate-limit window")
+allowed = sum(status == 400 for status, _ in results)
+rejected = [retry for status, retry in results if status == 429]
+if allowed != 10 or len(rejected) != 6 or any(
+        retry is None or not retry.isdigit() or not 1 <= int(retry) <= 60
+        for retry in rejected):
+    raise SystemExit("Shared authentication admission or Retry-After did not match")
+for origin in origins:
+    with urlopen(origin + "/health/live", context=context, timeout=8) as response:
+        if response.status != 200:
+            raise SystemExit("Liveness did not survive the shared budget")
+print("Two independent HTTPS API processes: 10 admitted malformed requests, 6 shared 429 rejections; liveness remains healthy.")
+PY
