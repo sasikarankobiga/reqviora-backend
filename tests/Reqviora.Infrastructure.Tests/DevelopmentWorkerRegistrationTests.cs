@@ -67,6 +67,22 @@ public sealed class DevelopmentWorkerRegistrationTests
         Assert.NotNull(authorization.GetPolicy("Administrator"));
     }
 
+    [Theory]
+    [InlineData("IAIService")]
+    [InlineData("IVoiceTranscriber")]
+    [InlineData("IDocumentOcrProvider")]
+    public void Sensitive_provider_clients_do_not_follow_redirects_or_store_cookies(string clientName)
+    {
+        using var provider = Register(Environments.Development, null).BuildServiceProvider();
+        var factory = provider.GetRequiredService<IHttpMessageHandlerFactory>();
+        var handler = factory.CreateHandler(clientName);
+        while (handler is DelegatingHandler delegating)
+            handler = delegating.InnerHandler!;
+        var primary = Assert.IsType<HttpClientHandler>(handler);
+        Assert.False(primary.AllowAutoRedirect);
+        Assert.False(primary.UseCookies);
+    }
+
     private static IServiceCollection Register(string environment, string? optOut)
     {
         var settings = new Dictionary<string, string?>

@@ -72,6 +72,7 @@ public sealed class StitchDesignService(StitchMcpClient mcp, IHttpClientFactory 
         {
             var screen = await GetAsync(session, reference, token);
             using var assets = clients.CreateClient("StitchAssets");
+            // The asset client validates each redirect. Only the MCP session can refresh the link.
             var html = await StitchHtmlAssetClient.ReadAsync(assets, HtmlUrl(screen), async refreshToken =>
                 HtmlUrl(await GetAsync(session, reference, refreshToken)), token);
             var key = Convert.ToHexStringLower(SHA256.HashData(

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Reqviora.Api.Middleware;
@@ -8,6 +9,25 @@ namespace Reqviora.Api.IntegrationTests;
 
 public sealed class ExceptionHandlingMiddlewareTests
 {
+    [Fact]
+    public async Task Logs_the_workflow_exception_without_exposing_private_details()
+    {
+        const string privateDetail = "Private workflow diagnostic";
+        var exception = new InvalidOperationException(privateDetail);
+        var logger = new CapturingLogger();
+        using var body = new MemoryStream();
+        var context = new DefaultHttpContext();
+        context.Response.Body = body;
+        var middleware = new ExceptionHandlingMiddleware(_ => throw exception, logger);
+
+        await middleware.InvokeAsync(context);
+
+        Assert.Same(exception, logger.Exception);
+        body.Position = 0;
+        using var reader = new StreamReader(body);
+        Assert.DoesNotContain(privateDetail, await reader.ReadToEndAsync());
+    }
+
     [Theory]
     [InlineData(true, StatusCodes.Status503ServiceUnavailable)]
     [InlineData(false, StatusCodes.Status409Conflict)]
@@ -30,5 +50,17 @@ public sealed class ExceptionHandlingMiddlewareTests
         body.Position = 0;
         using var reader = new StreamReader(body);
         Assert.DoesNotContain(privateDetail, await reader.ReadToEndAsync());
+    }
+
+    private sealed class CapturingLogger : ILogger<ExceptionHandlingMiddleware>
+    {
+        public Exception? Exception { get; private set; }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter) => Exception = exception;
     }
 }

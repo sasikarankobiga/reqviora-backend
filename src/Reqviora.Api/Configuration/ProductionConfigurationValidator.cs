@@ -116,6 +116,8 @@ public static class ProductionConfigurationValidator
                 Require(!string.IsNullOrWhiteSpace(configuration["AI:TranscriptionModel"]),
                     "A transcription model is required when the transcription key is configured.");
             }
+            Require(ai.TranscriptionResponseFormat is "auto" or "json" or "verbose_json",
+                "AI:TranscriptionResponseFormat must be auto, json or verbose_json.");
             Require(configuration.GetValue<int>("AI:TimeoutSeconds") is >= 10 and <= 600,
                 "AI:TimeoutSeconds must be between 10 and 600.");
             Require(configuration.GetValue<int>("AI:MaxAttempts") is >= 1 and <= 5,

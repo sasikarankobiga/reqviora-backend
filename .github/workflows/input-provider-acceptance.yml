@@ -1,0 +1,96 @@
+name: Input and SMTP provider acceptance (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "Authorized isolated provider test; may consume quota or send one synthetic email"
+        required: true
+        type: choice
+        options:
+          - ocr
+          - voice
+          - smtp
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: provider-verification
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Prepare synthetic scanned PDF
+        if: inputs.provider == 'ocr'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pil fonts-dejavu-core
+          mkdir -p "$RUNNER_TEMP/reqviora-fixtures"
+          /usr/bin/python3 - <<'PY'
+          import os
+          from PIL import Image, ImageDraw, ImageFont
+          image = Image.new("RGB", (1600, 600), "white")
+          font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 78)
+          ImageDraw.Draw(image).text((80, 100), "Library books", font=font, fill="black")
+          image.save(os.path.join(os.environ["RUNNER_TEMP"], "reqviora-fixtures", "scan.pdf"), "PDF", resolution=150)
+          PY
+      - name: Prepare synthetic English and Tamil speech
+        if: inputs.provider == 'voice'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y espeak-ng
+          mkdir -p "$RUNNER_TEMP/reqviora-fixtures"
+          espeak-ng -v en -s 135 -w "$RUNNER_TEMP/reqviora-fixtures/en.wav" "The library has books."
+          espeak-ng -v ta -s 135 -w "$RUNNER_TEMP/reqviora-fixtures/ta.wav" "வணக்கம். நூலகத்தில் புத்தகங்கள் உள்ளன."
+          python3 - <<'PY'
+          import math, os, wave
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "reqviora-fixtures"
+          for language in ("en", "ta"):
+              with wave.open(str(root / (language + ".wav"))) as audio:
+                  duration = math.ceil(audio.getnframes() / audio.getframerate())
+              (root / (language + ".duration")).write_text(str(duration))
+          PY
+      - name: Build tests without provider credentials
+        run: dotnet build tests/Reqviora.Infrastructure.Tests/Reqviora.Infrastructure.Tests.csproj --configuration Release
+      - name: Run selected live acceptance
+        env:
+          REQVIORA_LIVE_PROVIDER: ${{ inputs.provider }}
+          OCR_ENDPOINT: ${{ inputs.provider == 'ocr' && vars.OCR_ENDPOINT || '' }}
+          OCR_PROVIDER: ${{ inputs.provider == 'ocr' && vars.OCR_PROVIDER || '' }}
+          OCR_MODEL: ${{ inputs.provider == 'ocr' && vars.OCR_MODEL || '' }}
+          OCR_API_KEY: ${{ inputs.provider == 'ocr' && secrets.OCR_API_KEY || '' }}
+          VOICE_ENDPOINT: ${{ inputs.provider == 'voice' && vars.VOICE_ENDPOINT || '' }}
+          VOICE_MODEL: ${{ inputs.provider == 'voice' && vars.VOICE_MODEL || '' }}
+          VOICE_RESPONSE_FORMAT: ${{ inputs.provider == 'voice' && vars.VOICE_RESPONSE_FORMAT || '' }}
+          VOICE_API_KEY: ${{ inputs.provider == 'voice' && secrets.VOICE_API_KEY || '' }}
+          SMTP_HOST: ${{ inputs.provider == 'smtp' && vars.SMTP_HOST || '' }}
+          SMTP_PORT: ${{ inputs.provider == 'smtp' && vars.SMTP_PORT || '' }}
+          SMTP_USERNAME: ${{ inputs.provider == 'smtp' && secrets.SMTP_USERNAME || '' }}
+          SMTP_PASSWORD: ${{ inputs.provider == 'smtp' && secrets.SMTP_PASSWORD || '' }}
+          SMTP_FROM_ADDRESS: ${{ inputs.provider == 'smtp' && secrets.SMTP_FROM_ADDRESS || '' }}
+          SMTP_TEST_RECIPIENT: ${{ inputs.provider == 'smtp' && secrets.SMTP_TEST_RECIPIENT || '' }}
+        run: |
+          export REQVIORA_FIXTURE_DIR="$RUNNER_TEMP/reqviora-fixtures"
+          case "$REQVIORA_LIVE_PROVIDER" in
+            ocr) test_name=Ocr_recognizes_synthetic_scanned_pdf ;;
+            voice) test_name=Voice_transcribes_synthetic_english_and_tamil ;;
+            smtp) test_name=Smtp_accepts_synthetic_test_message ;;
+            *) exit 1 ;;
+          esac
+          dotnet test tests/Reqviora.Infrastructure.Tests/Reqviora.Infrastructure.Tests.csproj --configuration Release --no-build --filter "FullyQualifiedName=Reqviora.Infrastructure.Tests.LiveInputProviderAcceptanceTests.$test_name" --logger "trx;LogFileName=live-input.trx" --results-directory "$RUNNER_TEMP/input-results"
+      - name: Require exactly one executed passing test
+        run: |
+          python3 - <<'PY'
+          import os, xml.etree.ElementTree as ET
+          root = ET.parse(os.path.join(os.environ["RUNNER_TEMP"], "input-results", "live-input.trx")).getroot()
+          results = [node for node in root.iter() if node.tag.split("}")[-1] == "UnitTestResult"]
+          if len(results) != 1 or results[0].get("outcome") != "Passed":
+              raise SystemExit("Live provider test did not pass.")
+          print("Exactly one selected live provider test passed.")
+          PY

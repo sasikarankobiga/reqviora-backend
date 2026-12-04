@@ -12,6 +12,7 @@ public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions
 {
     private const int SegmentSize = 2000;
     private const int MaxTextCharacters = 100_000;
+    private const int MaxResponseCharacters = 2_000_000;
     private readonly OcrOptions _options = options.Value;
 
     public bool IsEnabled => _options.Enabled;
@@ -36,6 +37,8 @@ public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions
         var maxAttempts = Math.Clamp(_options.MaxAttempts, 1, 5);
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.TimeoutSeconds, 10, 600)));
             try
             {
                 using var form = new MultipartFormDataContent();
@@ -48,7 +51,7 @@ public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey);
                 await using var tracked = accounting is null ? null : await accounting.StartAsync("document_ocr", cancellationToken);
                 using var response = await http.SendAsync(
-                    request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                    request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
                 if (tracked is not null) tracked.HttpStatus = (int)response.StatusCode;
                 if (IsTransient(response.StatusCode) && attempt < maxAttempts)
                 {
@@ -58,9 +61,14 @@ public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions
                 }
                 if (!response.IsSuccessStatusCode)
                     throw new DocumentOcrException($"OCR provider returned HTTP {(int)response.StatusCode}.");
-                var result = await ReadResultAsync(document, response, cancellationToken);
+                var result = await ReadResultAsync(document, response, deadline.Token);
                 if (tracked is not null) tracked.BodyRead = true;
                 return result;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A timeout may mean the provider already processed the document; do not replay it.
+                throw new DocumentOcrException("OCR provider timed out.");
             }
             catch (HttpRequestException) when (attempt < maxAttempts)
             {
@@ -82,8 +90,13 @@ public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions
     {
         try
         {
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            var body = await ExternalProviderProtocol.ReadBoundedAsync(response.Content, "OCR",
+                MaxResponseCharacters, cancellationToken);
+            using var json = JsonDocument.Parse(body, new JsonDocumentOptions
+            {
+                AllowDuplicateProperties = false,
+                MaxDepth = 32
+            });
             if (!json.RootElement.TryGetProperty("pages", out var pages) ||
                 pages.ValueKind != JsonValueKind.Array)
                 throw new DocumentOcrException("OCR response does not contain a pages array.");
@@ -133,9 +146,14 @@ public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions
         {
             throw;
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
+        catch (ExternalProviderException)
         {
-            throw new DocumentOcrException("OCR provider returned an invalid response.", ex);
+            throw new DocumentOcrException("OCR response is empty or exceeds the response limit.");
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            // Provider JSON errors may contain private response details. Do not retain them.
+            throw new DocumentOcrException("OCR provider returned an invalid response.");
         }
     }
 

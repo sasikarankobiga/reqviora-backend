@@ -10,11 +10,11 @@ namespace Reqviora.Infrastructure.Tests;
 public sealed class StitchDesignTests
 {
     [Theory]
-    [InlineData("name")]
-    [InlineData("ids")]
-    [InlineData("legacy")]
+    [InlineData("name", false)]
+    [InlineData("ids", false)]
+    [InlineData("legacy", false)]
     [InlineData("name", true)]
-    public async Task Uses_google_tools_and_returns_project_scoped_editable_components(string schemaKind, bool refresh = false)
+    public async Task Uses_google_tools_and_returns_project_scoped_editable_components(string schemaKind, bool refresh)
     {
         var calls = new List<string>();
         var handler = new Handler(async (request, ct) =>

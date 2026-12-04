@@ -133,6 +133,9 @@ jobs:
           for suite in InputPipeline.ContractTests Blueprint.SchemaTests Blueprint.ContractTests Day03.ContractTests RequirementReview.Tests Review.ApiContracts.Tests; do
             dotnet run --configuration Release --project "tests/Reqviora.$suite"
           done
+      - name: Verify private OCR gateway with synthetic scanned PDF
+        shell: bash
+        run: bash .github/scripts/ocr-gateway-smoke.sh
       - name: Verify production container build
         run: docker build --tag reqviora-backend:ci .
       - name: Validate production Compose configuration

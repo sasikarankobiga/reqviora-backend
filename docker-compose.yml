@@ -35,6 +35,28 @@ services:
       Stitch__Enabled: ${STITCH__ENABLED:-false}
       Stitch__ApiKey: ${STITCH__APIKEY:-}
       Stitch__TimeoutSeconds: ${STITCH__TIMEOUTSECONDS:-180}
+      AI__TranscriptionResponseFormat: "${AI__TRANSCRIPTIONRESPONSEFORMAT:-auto}"
+      OCR__Enabled: "${OCR__ENABLED:-false}"
+      OCR__Endpoint: "${OCR__ENDPOINT:-}"
+      OCR__ApiKey: "${OCR__APIKEY:-}"
+      OCR__Provider: "${OCR__PROVIDER:-HttpGateway}"
+      OCR__Model: "${OCR__MODEL:-document-ocr}"
+      OCR__TimeoutSeconds: "${OCR__TIMEOUTSECONDS:-120}"
+      OCR__MaxAttempts: "${OCR__MAXATTEMPTS:-1}"
+      OCR__BaseRetryMilliseconds: "${OCR__BASERETRYMILLISECONDS:-250}"
+      Billing__Enabled: "${BILLING__ENABLED:-false}"
+      Billing__Sandbox: "${BILLING__SANDBOX:-true}"
+      Billing__MerchantId: "${BILLING__MERCHANTID:-}"
+      Billing__MerchantSecret: "${BILLING__MERCHANTSECRET:-}"
+      Billing__DefaultProjectPriceUsdMinor: "${BILLING__DEFAULTPROJECTPRICEUSDMINOR:-0}"
+      Billing__ReturnUrl: "${BILLING__RETURNURL:-}"
+      Billing__CancelUrl: "${BILLING__CANCELURL:-}"
+      Billing__NotifyUrl: "${BILLING__NOTIFYURL:-}"
+      Billing__CheckoutExpiryMinutes: "${BILLING__CHECKOUTEXPIRYMINUTES:-30}"
+      Billing__RefundsEnabled: "${BILLING__REFUNDSENABLED:-false}"
+      Billing__AppId: "${BILLING__APPID:-}"
+      Billing__AppSecret: "${BILLING__APPSECRET:-}"
+      Billing__TwoFreeProjectsEnabled: "${BILLING__TWOFREEPROJECTSENABLED:-false}"
       Mcp__Enabled: ${MCP__ENABLED:-false}
       Storage__RootPath: /var/lib/reqviora/private-artifacts
       Storage__RequireAntivirus: ${STORAGE__REQUIREANTIVIRUS:-true}
@@ -73,7 +95,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

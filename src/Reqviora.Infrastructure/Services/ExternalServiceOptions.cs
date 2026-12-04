@@ -46,6 +46,7 @@ public sealed class AiOptions
     public string ApiKey { get; set; } = "";
     public string Model { get; set; } = "gpt-5-mini";
     public string TranscriptionModel { get; set; } = "gpt-4o-mini-transcribe";
+    public string TranscriptionResponseFormat { get; set; } = "auto";
     public int TimeoutSeconds { get; set; } = 120;
     public int MaxAttempts { get; set; } = 3;
     public int BaseRetryMilliseconds { get; set; } = 250;
