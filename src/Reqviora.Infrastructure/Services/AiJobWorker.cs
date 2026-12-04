@@ -21,14 +21,24 @@ public sealed class AiJobWorker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var delay = TimeSpan.FromMilliseconds(Math.Clamp(
-            options.Value.PollIntervalMilliseconds, 100, 30_000));
+        var polling = new AiIdlePollBackoff(options.Value.PollIntervalMilliseconds,
+            options.Value.MaxIdlePollIntervalMilliseconds);
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 var processed = await ProcessOneAsync(stoppingToken);
-                if (!processed) await Task.Delay(delay, stoppingToken);
+                if (processed)
+                {
+                    polling.Reset();
+                    continue;
+                }
+
+                var delay = polling.NextDelay();
+                if (signal is null)
+                    await Task.Delay(delay, stoppingToken);
+                else if (await signal.WaitForWorkAsync(delay, stoppingToken))
+                    polling.Reset();
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -38,7 +48,7 @@ public sealed class AiJobWorker(
             {
                 signal?.Record(clock.GetUtcNow(), false);
                 logger.LogError(exception, "The durable AI job worker iteration failed.");
-                await Task.Delay(delay, stoppingToken);
+                await Task.Delay(polling.NextDelay(), stoppingToken);
             }
         }
     }
