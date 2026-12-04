@@ -2,8 +2,9 @@ using Reqviora.Domain.Common;
 
 namespace Reqviora.Domain.Entities;
 
-public sealed class Requirement : AuditableEntity
+public sealed class Requirement : AuditableEntity, IBusinessReference
 {
+    public string? ReferenceId { get; private set; }
     public Guid ProjectId { get; set; }
     public string Title { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;

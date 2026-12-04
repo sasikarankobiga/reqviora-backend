@@ -2,6 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Reqviora.Application\Reqviora.Application.csproj" />
     <ProjectReference Include="..\Reqviora.Domain\Reqviora.Domain.csproj" />
+    <ProjectReference Include="..\Reqviora.Review.Persistence\Reqviora.Review.Persistence.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -9,6 +10,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Reqviora.Infrastructure.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PdfPig" />
+    <PackageReference Include="AngleSharp" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />

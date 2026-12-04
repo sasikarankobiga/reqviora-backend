@@ -1,0 +1,49 @@
+using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Reqviora.Api.Configuration;
+using Reqviora.Api.Features.Privacy;
+using Reqviora.Api.Features.ProjectWorkflow;
+using Reqviora.Domain.Entities;
+using Reqviora.Infrastructure.Persistence;
+
+namespace Reqviora.Api.Controllers;
+
+[ApiController, Authorize(Policy = AuthorizationPolicies.Administrator), Route("api/admin/privacy/deletions")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+public sealed class AdminPrivacyController(ReqvioraDbContext db, TimeProvider clock) : ControllerBase
+{
+    [HttpGet]
+    public async Task<ActionResult<PrivacyReceipt[]>> List([FromQuery, Range(0, 1_000_000)] int offset = 0,
+        [FromQuery, Range(1, 100)] int limit = 50, CancellationToken ct = default)
+    {
+        var rows = await db.PrivacyRequests.AsNoTracking().Where(x => x.Kind == PrivacyRequestKind.Deletion &&
+                x.State == PrivacyRequestState.PendingReview)
+            .OrderBy(x => x.CreatedUnix).ThenBy(x => x.Id).Skip(offset).Take(limit)
+            .Select(x => new PrivacyReceipt.Row(x.Id, x.UserId, x.Kind, x.State,
+                x.CreatedUnix, x.ChangedUnix, x.ExpiresUnix, x.Revision)).ToArrayAsync(ct);
+        var now = clock.GetUtcNow().ToUnixTimeSeconds();
+        return Ok(rows.Select(x => PrivacyReceipt.From(x, now)).ToArray());
+    }
+
+    [HttpPost("{id:guid}/approve"), EnableRateLimiting("authentication")]
+    public async Task<ActionResult<PrivacyReceipt>> Approve(Guid id, PrivacyController.TransitionBody body, CancellationToken ct)
+    {
+        var actor = ProjectApiAccess.RequireUserId(User);
+        var request = await db.PrivacyRequests.SingleOrDefaultAsync(x => x.Id == id &&
+            x.Kind == PrivacyRequestKind.Deletion, ct);
+        if (request is null) return NotFound();
+        if (request.UserId == actor) return Forbid();
+        if (request.State != PrivacyRequestState.PendingReview || request.Revision != body.ExpectedRevision)
+            return Conflict(new { code = "privacy_request_changed" });
+        request.State = PrivacyRequestState.ApprovedHold;
+        request.ApprovedBy = actor;
+        request.ChangedUnix = clock.GetUtcNow().ToUnixTimeSeconds();
+        request.Revision = Guid.NewGuid();
+        db.AuditEvents.Add(PrivacyReceipt.Audit(actor, id, "approved-hold", 200, request.ChangedUnix));
+        await db.SaveChangesAsync(ct);
+        return Ok(PrivacyReceipt.From(request, request.ChangedUnix));
+    }
+}

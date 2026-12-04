@@ -33,10 +33,43 @@ public interface IDocumentTextParser
     );
 }
 
+public interface IDocumentOcrProvider
+{
+    bool IsEnabled { get; }
+
+    Task<DocumentParseResult> RecognizeAsync(
+        DocumentInputRequest document,
+        Stream fileContent,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed class DocumentOcrException(string message, Exception? innerException = null)
+    : Exception(message, innerException);
+
+public interface ISourceEvidenceMapper
+{
+    IReadOnlyList<SourceEvidenceRef> Map(DocumentParseResult result);
+}
+
+public sealed class DocumentSourceEvidenceMapper : ISourceEvidenceMapper
+{
+    public IReadOnlyList<SourceEvidenceRef> Map(DocumentParseResult result)
+    {
+        DocumentParsingContractValidator.Validate(result);
+
+        return result.Segments
+            .OrderBy(segment => segment.Sequence)
+            .Select(segment => segment.Evidence)
+            .ToArray();
+    }
+}
+
 public static class DocumentParsingContractValidator
 {
     public static void Validate(DocumentParseResult result)
     {
+        ArgumentNullException.ThrowIfNull(result);
+
         if (result.UploadedFileId == Guid.Empty)
             throw new ArgumentException(
                 "Document upload ID is required.");
