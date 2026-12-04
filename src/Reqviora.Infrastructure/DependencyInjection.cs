@@ -254,7 +254,8 @@ public static class DependencyInjection
             {
                 client.BaseAddress = new Uri(ai.Endpoint, UriKind.Absolute);
                 client.Timeout = TimeSpan.FromSeconds(Math.Clamp(ai.TimeoutSeconds, 10, 600));
-            });
+            }).RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         else
         {
             throw new InvalidOperationException("AI:Provider must be OpenAICompatible or Gemini.");
@@ -265,7 +266,8 @@ public static class DependencyInjection
         {
             client.BaseAddress = new Uri(ai.Endpoint, UriKind.Absolute);
             client.Timeout = TimeSpan.FromSeconds(Math.Clamp(ai.TimeoutSeconds, 10, 600));
-        });
+        }).RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         var ocr = configuration.GetSection(OcrOptions.SectionName).Get<OcrOptions>() ?? new OcrOptions();
         services.AddHttpClient<IDocumentOcrProvider, HttpDocumentOcrProvider>(client =>
         {
@@ -273,7 +275,8 @@ public static class DependencyInjection
                 ? endpoint
                 : new Uri("https://localhost/");
             client.Timeout = TimeSpan.FromSeconds(Math.Clamp(ocr.TimeoutSeconds, 10, 600));
-        });
+        }).RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         if (storage.Provider.Equals("Supabase", StringComparison.OrdinalIgnoreCase))
         {
             services.AddHttpClient<SupabaseFileStorageService>(client =>

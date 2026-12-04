@@ -9,7 +9,7 @@ In GitHub Settings > Environments > provider-verification, restrict deployments 
 | Mode | Environment variables (non-secret) | Environment secrets |
 | --- | --- | --- |
 | ocr | OCR_ENDPOINT (full HTTPS recognition URL), OCR_PROVIDER, OCR_MODEL | OCR_API_KEY |
-| voice | VOICE_ENDPOINT (HTTPS OpenAI-compatible base URL ending in /), VOICE_MODEL (supports verbose_json) | VOICE_API_KEY |
+| voice | VOICE_ENDPOINT (HTTPS OpenAI-compatible base URL ending in /), VOICE_MODEL (compatible with configured response format), optional VOICE_RESPONSE_FORMAT (auto, json or verbose_json) | VOICE_API_KEY |
 | smtp | SMTP_HOST, SMTP_PORT (STARTTLS port) | SMTP_USERNAME, SMTP_PASSWORD, SMTP_FROM_ADDRESS, SMTP_TEST_RECIPIENT |
 
 OCR uses a synthetic image-only PDF and checks expected text and evidence identity through the production adapter. Voice generates synthetic English and Tamil WAV files locally using eSpeak NG, then checks English keywords and Tamil-script output using the production adapter; this is a minimal language smoke, not accuracy certification. SMTP sends one clearly labelled synthetic message to an explicitly configured authorized test mailbox via TLS, with one attempt. Server acceptance does not prove inbox delivery; verify receipt separately. These tests do not create real user accounts, projects, billing or customer data. No provider credentials are supplied to the build or fixture-generation steps; no raw provider errors, inputs, or recipients are printed. Manual tests can consume quota. Ordinary CI skips the three tests.
@@ -23,3 +23,6 @@ The HTTP OCR adapter now bounds the complete provider response to 2,000,000 deco
 
 ## Stitch SDK source review
 Google's official SDK implementation [content-handler.ts](https://github.com/google-labs-code/stitch-sdk/blob/main/packages/sdk/src/content-handler.ts) fetches the signed artifact URL directly, without adding API-key or OAuth credentials, and recommends re-fetching the screen for a fresh signed URL on failure. REQVIORA already retrieves the screen immediately before import. The SDK [auth.ts](https://github.com/google-labs-code/stitch-sdk/blob/main/packages/sdk/src/auth.ts) supports API-key or OAuth authentication for Google API clients, not a documented authorization solution for an artifact URL returning HTTP 401. A supported signed URL or provider-authorized artifact access is required; do not send secrets to the asset host or bypass login.
+
+## Sensitive provider HTTP transport
+Production DI registrations for OpenAI-compatible completion, voice transcription and OCR now disable automatic redirects, cookie persistence and factory HTTP request logging. Redirect responses are failures, not permission to resend uploaded content to another endpoint. Configure the final approved HTTPS provider URL directly. Registration tests resolve actual factory handlers without contacting providers. Existing Gemini and Stitch transports and public API contracts are unchanged.
