@@ -30,7 +30,7 @@ def run(args, deadline):
     try:
         result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, timeout=min(remaining, 25),
-                                check=True, env={**os.environ, "OMP_THREAD_LIMIT": "1", "LC_ALL": "C"})
+                                check=True, env={"PATH": "/usr/bin:/bin", "OMP_THREAD_LIMIT": "1", "LC_ALL": "C.UTF-8"})
         return result.stdout.decode("utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         raise Rejected(422, "processing_limit") from None
