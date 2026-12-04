@@ -136,6 +136,14 @@ jobs:
       - name: Verify private OCR gateway with synthetic scanned PDF
         shell: bash
         run: bash .github/scripts/ocr-gateway-smoke.sh
+      - name: Verify real isolated SMTP transport and login OTP
+        shell: bash
+        timeout-minutes: 3
+        run: bash .github/scripts/smtp-otp-smoke.sh
+      - name: Verify real isolated ClamAV with synthetic fixtures
+        shell: bash
+        timeout-minutes: 8
+        run: bash .github/scripts/clamav-adapter-smoke.sh
       - name: Verify production container build
         run: docker build --tag reqviora-backend:ci .
       - name: Validate production Compose configuration
@@ -155,6 +163,16 @@ jobs:
           export DATA_PROTECTION_CERTIFICATE_PATH="${certificate}"
           export JWT_KEY="$(openssl rand -hex 64)"
           docker compose config --quiet
+          docker compose config --format json | python3 .github/scripts/check-compose-provider-settings.py defaults
+          RATELIMITING__MODE=Database \
+            RATELIMITING__AIREQUESTSPERMINUTE=12 \
+            RATELIMITING__STITCHREQUESTSPERMINUTE=7 \
+            STORAGE__PROVIDER=Supabase \
+            STORAGE__SUPABASEURL=https://storage.example.test \
+            STORAGE__SUPABASEBUCKET=isolated-fixture \
+            STORAGE__SUPABASESERVICEKEY=synthetic-compose-fixture \
+            STORAGE__SIGNEDURLSECONDS=120 \
+            docker compose config --format json | python3 .github/scripts/check-compose-provider-settings.py overrides
 
   secret-scan:
     runs-on: ubuntu-latest

@@ -30,7 +30,7 @@ using Xunit;
 
 namespace Reqviora.Api.IntegrationTests;
 
-public sealed class ProjectWorkflowEndpointsTests : IDisposable
+public sealed partial class ProjectWorkflowEndpointsTests : IDisposable
 {
     private readonly WorkflowApiFactory _factory = new();
 
