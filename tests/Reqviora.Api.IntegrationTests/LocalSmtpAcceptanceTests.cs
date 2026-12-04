@@ -64,7 +64,7 @@ public sealed partial class AccountSecurityEndpointsTests
         var uri = new Uri(link.Trim());
         Assert.Equal("app.example.test", uri.Host);
         Assert.Equal("/verify-email", uri.AbsolutePath);
-        Assert.True(uri.Query.StartsWith("?token=", StringComparison.Ordinal));
+        Assert.StartsWith("?token=", uri.Query, StringComparison.Ordinal);
         var token = Uri.UnescapeDataString(uri.Query["?token=".Length..]);
         using var confirmation = await client.PostAsJsonAsync(
             "/api/account-security/email-verification/confirm", new { token });
