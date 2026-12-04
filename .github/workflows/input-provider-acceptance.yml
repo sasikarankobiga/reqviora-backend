@@ -3,13 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       provider:
-        description: "Authorized isolated provider test; may consume quota or send one synthetic email"
+        description: "Authorized isolated provider test; may consume quota, send one synthetic email or write one disposable object"
         required: true
         type: choice
         options:
           - ocr
           - voice
           - smtp
+          - supabase
 permissions:
   contents: read
 jobs:
@@ -69,6 +70,8 @@ jobs:
           VOICE_MODEL: ${{ inputs.provider == 'voice' && vars.VOICE_MODEL || '' }}
           VOICE_RESPONSE_FORMAT: ${{ inputs.provider == 'voice' && vars.VOICE_RESPONSE_FORMAT || '' }}
           VOICE_API_KEY: ${{ inputs.provider == 'voice' && secrets.VOICE_API_KEY || '' }}
+          SUPABASE_ACCEPTANCE_URL: ${{ inputs.provider == 'supabase' && vars.SUPABASE_ACCEPTANCE_URL || '' }}
+          SUPABASE_ACCEPTANCE_SERVICE_KEY: ${{ inputs.provider == 'supabase' && secrets.SUPABASE_ACCEPTANCE_SERVICE_KEY || '' }}
           SMTP_HOST: ${{ inputs.provider == 'smtp' && vars.SMTP_HOST || '' }}
           SMTP_PORT: ${{ inputs.provider == 'smtp' && vars.SMTP_PORT || '' }}
           SMTP_USERNAME: ${{ inputs.provider == 'smtp' && secrets.SMTP_USERNAME || '' }}
@@ -81,6 +84,7 @@ jobs:
             ocr) test_name=Ocr_recognizes_synthetic_scanned_pdf ;;
             voice) test_name=Voice_transcribes_synthetic_english_and_tamil ;;
             smtp) test_name=Smtp_accepts_synthetic_test_message ;;
+            supabase) test_name=Supabase_private_bucket_round_trip ;;
             *) exit 1 ;;
           esac
           dotnet test tests/Reqviora.Infrastructure.Tests/Reqviora.Infrastructure.Tests.csproj --configuration Release --no-build --filter "FullyQualifiedName=Reqviora.Infrastructure.Tests.LiveInputProviderAcceptanceTests.$test_name" --logger "trx;LogFileName=live-input.trx" --results-directory "$RUNNER_TEMP/input-results"

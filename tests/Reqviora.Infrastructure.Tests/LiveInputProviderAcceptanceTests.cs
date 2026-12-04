@@ -7,7 +7,7 @@ using Xunit.Sdk;
 namespace Reqviora.Infrastructure.Tests;
 
 // External provider tests are opt-in. CI enables only the OCR adapter test against its own isolated gateway.
-public sealed class LiveInputProviderAcceptanceTests
+public sealed partial class LiveInputProviderAcceptanceTests
 {
     [LiveProviderFact("ocr")]
     public async Task Ocr_recognizes_synthetic_scanned_pdf()
