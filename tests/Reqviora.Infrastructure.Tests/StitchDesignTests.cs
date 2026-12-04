@@ -9,8 +9,11 @@ namespace Reqviora.Infrastructure.Tests;
 
 public sealed class StitchDesignTests
 {
-    [Fact]
-    public async Task Uses_google_tools_and_returns_project_scoped_editable_components()
+    [Theory]
+    [InlineData("name")]
+    [InlineData("ids")]
+    [InlineData("legacy")]
+    public async Task Uses_google_tools_and_returns_project_scoped_editable_components(string schemaKind)
     {
         var calls = new List<string>();
         var handler = new Handler(async (request, ct) =>
@@ -30,12 +33,40 @@ public sealed class StitchDesignTests
                 initialized.Headers.Add("Mcp-Session-Id", "stitch-test-session");
                 return initialized;
             }
+            if (method == "tools/list")
+            {
+                var properties = schemaKind switch
+                {
+                    "name" => """{"name":{"type":"string"}}""",
+                    "ids" => """{"projectId":{"type":"string"},"screenId":{"type":"string"}}""",
+                    _ => """{"name":{"type":"string"},"projectId":{"type":"string"},"screenId":{"type":"string"}}"""
+                };
+                var required = schemaKind switch
+                {
+                    "name" => """["name"]""",
+                    "ids" => """["projectId","screenId"]""",
+                    _ => """["name","projectId","screenId"]"""
+                };
+                return Rpc(id, "{\"tools\":[{\"name\":\"get_screen\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":" +
+                    properties + ",\"required\":" + required + "}}]}");
+            }
             var call = root.GetProperty("params");
             var name = call.GetProperty("name").GetString()!;
             var arguments = call.GetProperty("arguments");
             calls.Add(name);
-            if (name != "create_project")
+            if (name is not ("create_project" or "get_screen"))
                 Assert.Equal("p-1", arguments.GetProperty("projectId").GetString());
+            if (name == "get_screen")
+            {
+                Assert.Equal(schemaKind == "name" ? 1 : schemaKind == "ids" ? 2 : 3, arguments.EnumerateObject().Count());
+                if (schemaKind != "ids")
+                    Assert.Equal("projects/p-1/screens/s-1", arguments.GetProperty("name").GetString());
+                if (schemaKind != "name")
+                {
+                    Assert.Equal("p-1", arguments.GetProperty("projectId").GetString());
+                    Assert.Equal("s-1", arguments.GetProperty("screenId").GetString());
+                }
+            }
             if (name == "generate_variants")
                 Assert.Equal("s-1", arguments.GetProperty("selectedScreenIds")[0].GetString());
             return name switch
