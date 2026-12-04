@@ -22,7 +22,7 @@ public static class ExternalAiPolicyConsent
         var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
         var target = JsonSerializer.Serialize(new[] { "external-ai", version, digest });
         var records = await db.AccountActionTokens.AsNoTracking().Where(x => x.UserId == userId &&
-            x.TargetValue == target && (x.Purpose == AccountActionPurpose.PolicyAcceptance ||
+            x.TargetValue == target && x.ConsumedAt != null && (x.Purpose == AccountActionPurpose.PolicyAcceptance ||
                 x.Purpose == AccountActionPurpose.ConsentWithdrawal)).ToArrayAsync(ct);
         return records.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Purpose)
             .FirstOrDefault()?.Purpose == AccountActionPurpose.PolicyAcceptance;

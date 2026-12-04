@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Reqviora.Infrastructure.Tests;
 
-public sealed class BillingServiceTests
+public sealed partial class BillingServiceTests
 {
     [Fact]
     public async Task Oversized_callback_amount_is_rejected_without_overflow_or_state_changes()

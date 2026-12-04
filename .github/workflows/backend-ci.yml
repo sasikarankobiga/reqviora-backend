@@ -115,6 +115,18 @@ jobs:
           PGPASSWORD: reqviora_ci_postgres
           PGDATABASE: postgres
         run: .github/scripts/postgres-backup-restore-drill.sh
+      - name: Verify SQL Server backup and isolated restore
+        shell: bash
+        env:
+          SQLSERVER_SERVICE_ID: ${{ job.services.sqlserver.id }}
+        run: bash .github/scripts/sqlserver-backup-restore-drill.sh "$SQLSERVER_SERVICE_ID"
+
+      - name: Verify healthy PostgreSQL backend over HTTPS
+        shell: bash
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
+        run: bash .github/scripts/https-release-acceptance.sh "$POSTGRES_SERVICE_ID"
+
       - name: Run contract suites
         shell: bash
         run: |

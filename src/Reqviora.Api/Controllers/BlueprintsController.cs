@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Reqviora.Api.Features.ProjectWorkflow;
@@ -123,9 +124,11 @@ public sealed class BlueprintsController(ReqvioraDbContext db, ProjectDraftServi
         return Ok(ProjectApiAccess.ToResponse(saved));
     }
 
-    public sealed record GenerateBlueprintRequest(string[] RequirementIds, Guid? ExpectedConcurrencyToken);
+    public sealed record GenerateBlueprintRequest(string[] RequirementIds, Guid? ExpectedConcurrencyToken,
+        bool UseAi = false);
 
     [HttpPost("generate")]
+    [EnableRateLimiting("ai-submit")]
     [ProducesResponseType<ProjectDraftResponse>(StatusCodes.Status200OK)]
     public async Task<ActionResult<ProjectDraftResponse>> Generate(
         Guid projectId, GenerateBlueprintRequest request,
@@ -133,6 +136,7 @@ public sealed class BlueprintsController(ReqvioraDbContext db, ProjectDraftServi
         [FromServices] IBlueprintDraftGenerator generator,
         [FromServices] IStructuredAiProvider ai,
         [FromServices] IOptions<AiOptions> aiOptions,
+        [FromServices] IConfiguration configuration,
         CancellationToken cancellationToken)
     {
         var userId = UserId;
@@ -161,8 +165,13 @@ public sealed class BlueprintsController(ReqvioraDbContext db, ProjectDraftServi
         }
 
         BlueprintDocument blueprint;
-        if (aiOptions.Value.Enabled)
+        if (request.UseAi)
         {
+            if (!await Reqviora.Api.Features.Authentication.ExternalAiConsent.HasCurrentAsync(
+                    db, configuration, userId, cancellationToken))
+                return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
+            if (!aiOptions.Value.Enabled)
+                return Problem(statusCode: 503, title: "Blueprint AI generation is unavailable.");
             var requestId = Guid.NewGuid();
             var input = JsonSerializer.Serialize(new
             {
@@ -176,6 +185,10 @@ public sealed class BlueprintsController(ReqvioraDbContext db, ProjectDraftServi
             });
             var response = await ai.ExecuteAsync(new AiProviderRequest(projectId, requestId,
                 AiOperation.ScreenSuggestion, "en", input), cancellationToken);
+            await ProjectApiAccess.RequireWriteAsync(db, projectId, userId, cancellationToken);
+            if (!await Reqviora.Api.Features.Authentication.ExternalAiConsent.HasCurrentAsync(
+                    db, configuration, userId, cancellationToken))
+                return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
             if (response.Status != AiRunStatus.Completed || string.IsNullOrWhiteSpace(response.StructuredJson))
                 return Problem(title: "Blueprint AI generation was not completed.",
                     statusCode: response.Status == AiRunStatus.Unavailable

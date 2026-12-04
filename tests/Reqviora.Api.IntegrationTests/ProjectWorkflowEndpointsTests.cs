@@ -18,6 +18,7 @@ using Reqviora.Application.Common.Interfaces;
 using Reqviora.Application.Features.AIOrchestration;
 using Reqviora.Application.Features.RequirementReview;
 using Reqviora.Application.Features.VoiceProcessing;
+using Reqviora.Api.Features.AIUsage;
 using Reqviora.Application.Features.DocumentIntelligence;
 using Reqviora.Infrastructure.Services;
 using Reqviora.Application.Features.Projects.DTOs;
@@ -57,6 +58,13 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.NotNull(paths["/api/projects/{projectId}/stitch/designs/generate"]!["post"]);
         Assert.NotNull(document["components"]?["schemas"]?["GenerateStitchCandidateRequest"]?["properties"]?["confirmExternalProcessing"]);
         Assert.NotNull(document["components"]!["schemas"]!["StitchDesignGenerateRequest"]!["properties"]!["consentGranted"]);
+        Assert.NotNull(paths["/api/policies/me/history"]?["get"]);
+        Assert.NotNull(paths["/api/admin/ai-jobs/{jobId}/usage"]?["get"]);
+        Assert.NotNull(paths["/api/admin/ai-jobs/usage/summary"]?["get"]);
+        Assert.NotNull(paths["/api/privacy/exports"]?["post"]?["requestBody"]);
+        Assert.NotNull(paths["/api/admin/privacy/deletions/{id}/approve"]?["post"]);
+        Assert.NotNull(paths["/api/admin/ai-usage/attempts"]?["get"]);
+        Assert.NotNull(paths["/api/projects/{projectId}/ai-usage/quota"]?["get"]);
     }
 
     [Theory]
@@ -322,6 +330,51 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         var cancelled = await cancel.Content.ReadFromJsonAsync<AiJobStatus>();
         Assert.Equal("cancelled", cancelled!.State);
         Assert.NotNull(cancelled.CancellationRequestedAt);
+    }
+
+    [Fact]
+    public async Task Ai_submission_limit_is_shared_per_account_and_does_not_block_job_recovery()
+    {
+        using var factory = new WorkflowApiFactory(enableAiForTest: true, aiRequestsPerMinute: 1);
+        using var owner = CreateClient(factory.Owner, factory);
+        using var outsider = CreateClient(factory.OtherUser, factory);
+        await DecideExternalAiPolicyAsync(owner, true);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/ai/jobs")
+        {
+            Content = JsonContent.Create(new { projectId = factory.Project.Id, prompt = "Generate" })
+        };
+        request.Headers.Add("Idempotency-Key", "rate-limit-test");
+        using var submitted = await owner.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Accepted, submitted.StatusCode);
+        var receipt = await submitted.Content.ReadFromJsonAsync<AiJobCreatedPayload>();
+        Assert.NotNull(receipt);
+
+        using var builder = new HttpRequestMessage(HttpMethod.Post, "/api/ai/jobs/builder-assist")
+        {
+            Content = JsonContent.Create(new { projectId = factory.Project.Id, context = "Generate", consentGranted = true })
+        };
+        builder.Headers.Add("Idempotency-Key", "rate-limit-builder");
+        using var rejected = await owner.SendAsync(builder);
+        Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+        Assert.NotNull(rejected.Headers.RetryAfter);
+
+        var root = $"/api/projects/{factory.Project.Id}/input-intelligence";
+        using var extraction = await owner.PostAsJsonAsync(root + "/requirements/extract",
+            new { languageCode = "en", inputText = "test", evidence = Array.Empty<object>(), consentGranted = true });
+        Assert.Equal(HttpStatusCode.TooManyRequests, extraction.StatusCode);
+        using var form = VoiceForm(consent: true);
+        using var voice = await owner.PostAsync(root + "/voice/transcribe", form);
+        Assert.Equal(HttpStatusCode.TooManyRequests, voice.StatusCode);
+        Assert.Equal(0, factory.Storage.Saves);
+
+        using var independent = await outsider.PostAsJsonAsync("/api/ai/jobs",
+            new { projectId = factory.Project.Id, prompt = "Different account" });
+        Assert.Equal(HttpStatusCode.BadRequest, independent.StatusCode);
+
+        using var status = await owner.GetAsync($"/api/ai/jobs/{receipt.Id}");
+        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+        using var cancel = await owner.PostAsync($"/api/ai/jobs/{receipt.Id}/cancel", null);
+        Assert.Equal(HttpStatusCode.Accepted, cancel.StatusCode);
     }
 
     [Fact]
@@ -699,8 +752,14 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
         var documentId = JsonNode.Parse(await uploaded.Content.ReadAsStringAsync())!["id"]!.GetValue<Guid>();
 
-        using var parsed = await owner.PostAsync(
-            $"/api/projects/{factory.Project.Id}/documents/{documentId}/parse", null);
+        var url = $"/api/projects/{factory.Project.Id}/documents/{documentId}";
+        using var blocked = await owner.PostAsync(url + "/ocr", null);
+        Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
+        using var local = await owner.PostAsync(url + "/parse", null);
+        Assert.Equal(HttpStatusCode.OK, local.StatusCode);
+        Assert.Equal(0, factory.Ocr.Calls);
+        await DecideExternalAiPolicyAsync(owner, true);
+        using var parsed = await owner.PostAsync(url + "/ocr", null);
 
         Assert.Equal(HttpStatusCode.OK, parsed.StatusCode);
         Assert.Contains("OCR recovered requirement", await parsed.Content.ReadAsStringAsync());
@@ -725,8 +784,9 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         using var uploaded = await owner.PostAsync($"/api/projects/{factory.Project.Id}/documents", form);
         var documentId = JsonNode.Parse(await uploaded.Content.ReadAsStringAsync())!["id"]!.GetValue<Guid>();
 
+        await DecideExternalAiPolicyAsync(owner, true);
         using var parsed = await owner.PostAsync(
-            $"/api/projects/{factory.Project.Id}/documents/{documentId}/parse", null);
+            $"/api/projects/{factory.Project.Id}/documents/{documentId}/ocr", null);
 
         Assert.Equal(HttpStatusCode.OK, parsed.StatusCode);
         using var scope = factory.Services.CreateScope();
@@ -738,7 +798,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
 
         factory.Ocr.Fail = false;
         using var retried = await owner.PostAsync(
-            $"/api/projects/{factory.Project.Id}/documents/{documentId}/parse", null);
+            $"/api/projects/{factory.Project.Id}/documents/{documentId}/ocr", null);
         Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
         db.ChangeTracker.Clear();
         document = await db.ProjectDocuments.AsNoTracking().SingleAsync(item => item.Id == documentId);
@@ -1047,8 +1107,11 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         var saved = await draft.Content.ReadFromJsonAsync<ProjectDraftResponse>();
         Assert.NotNull(saved);
 
-        using var generated = await owner.PostAsJsonAsync(path + "/blueprints/generate",
-            new { requirementIds = new[] { requirement.Id }, expectedConcurrencyToken = saved.ConcurrencyToken });
+        var request = new { requirementIds = new[] { requirement.Id }, expectedConcurrencyToken = saved.ConcurrencyToken, useAi = true };
+        using var denied = await owner.PostAsJsonAsync(path + "/blueprints/generate", request);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        await DecideExternalAiPolicyAsync(owner, true);
+        using var generated = await owner.PostAsJsonAsync(path + "/blueprints/generate", request);
         Assert.Equal(HttpStatusCode.BadGateway, generated.StatusCode);
         var current = await owner.GetFromJsonAsync<ProjectDraftResponse>(path + "/drafts/current");
         Assert.NotNull(current);
@@ -1307,7 +1370,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
     public void Dispose() => _factory.Dispose();
 
     [Fact]
-    public async Task Native_Gemini_candidate_flows_from_extraction_to_Studio_review()
+    public async Task Native_Gemini_candidate_flows_from_review_to_canonical_Studio_blueprint()
     {
         using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
@@ -1317,6 +1380,8 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
                 options.Provider = "Gemini";
                 options.GeminiApiKey = "fixture";
                 options.GeminiModel = "fixture";
+                options.MaxAttempts = 2;
+                options.BaseRetryMilliseconds = 10;
             });
             services.RemoveAll<IAIService>();
             services.AddHttpClient<IAIService, GeminiAiService>().ConfigurePrimaryHttpMessageHandler(() => new GeminiFixture());
@@ -1335,19 +1400,72 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             evidence = new[] { new { sourceId = "SRC-INPUT", locator = "line 1", quote = "Users need sign in" } }
         });
         extraction.EnsureSuccessStatusCode();
+        var usage = await owner.GetFromJsonAsync<UsageWindow>(path + "/ai-usage");
+        var measured = Assert.Single(usage!.Groups);
+        Assert.Equal(2, measured.Attempts);
+        Assert.Equal(1, measured.AttemptsWithReportedTotal);
+        Assert.Equal(31, measured.ReportedTotalTokens);
+        using (var other = CreateClient(_factory.OtherUser))
+            Assert.Equal(HttpStatusCode.Forbidden, (await other.GetAsync(path + "/ai-usage")).StatusCode);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+            var rows = await db.AiUsageAttempts.AsNoTracking().ToArrayAsync();
+            Assert.Equal(2, rows.Length);
+            Assert.Single(rows.Select(x => x.RequestId).Distinct());
+            Assert.Null(Assert.Single(rows, x => x.HttpStatus == 429).TotalTokens);
+        }
         var candidate = Assert.Single((await extraction.Content.ReadFromJsonAsync<RequirementExtractionPayload>())!.Candidates);
         var studioCandidates = await owner.GetFromJsonAsync<ReviewedRequirement[]>(path + "/requirements/candidates");
         Assert.Equal(candidate.Id, Assert.Single(studioCandidates!).Id);
         Assert.Equal(RequirementReviewStatus.Suggested, studioCandidates![0].Status);
+
+        using var studioDraft = await owner.PutAsJsonAsync(path + "/drafts/current", new
+        {
+            draft = new
+            {
+                studioV7 = new
+                {
+                    targets = new[] { "Mobile" },
+                    screens = new[] { new { id = "sign-in", name = "Sign in",
+                        features = new[] { "Sign in" }, elements = new[] { "Button" } } }
+                }
+            },
+            expectedConcurrencyToken = (Guid?)null
+        });
+        studioDraft.EnsureSuccessStatusCode();
+        var savedDraft = (await studioDraft.Content.ReadFromJsonAsync<ProjectDraftResponse>())!;
+        var mapRequest = new
+        {
+            expectedConcurrencyToken = savedDraft.ConcurrencyToken,
+            links = new[] { new { screenId = "sign-in", feature = "Sign in", requirementIds = new[] { candidate.Id } } }
+        };
+        using var suggested = await owner.PostAsJsonAsync(path + "/blueprints/map-studio", mapRequest);
+        Assert.Equal(HttpStatusCode.Conflict, suggested.StatusCode);
+
         using var review = await owner.PostAsJsonAsync(path + $"/requirements/{candidate.Id}/review",
             new { expectedRevision = 1, decision = "accept" });
         review.EnsureSuccessStatusCode();
         var confirmed = await owner.GetFromJsonAsync<ReviewedRequirement>(path + $"/requirements/candidates/{candidate.Id}");
         Assert.Equal(RequirementReviewStatus.Confirmed, confirmed!.Status);
+
+        using var mapping = await owner.PostAsJsonAsync(path + "/blueprints/map-studio", mapRequest);
+        mapping.EnsureSuccessStatusCode();
+        var mappedDraft = (await mapping.Content.ReadFromJsonAsync<ProjectDraftResponse>())!;
+        Assert.Equal(savedDraft.Version + 1, mappedDraft.Version);
+        Assert.True(mappedDraft.Draft.GetProperty("studioBlueprintMapped").GetBoolean());
+        var canonical = (await owner.GetFromJsonAsync<BlueprintVersionResponse>(path + "/blueprints/current"))!;
+        Assert.Equal(candidate.Id, Assert.Single(canonical.Blueprint!.Requirements).Id);
+        Assert.Equal("Sign in", Assert.Single(canonical.Blueprint.Screens).Name);
+
+        using var stale = await owner.PostAsJsonAsync(path + "/blueprints/map-studio", mapRequest);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
     }
 
     private sealed class GeminiFixture : HttpMessageHandler
     {
+        private int _attempt;
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Equal("https://generativelanguage.googleapis.com/v1beta/models/fixture:generateContent",
@@ -1355,6 +1473,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             using var outgoing = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             Assert.Equal("application/json", outgoing.RootElement.GetProperty("generationConfig")
                 .GetProperty("responseMimeType").GetString());
+            if (Interlocked.Increment(ref _attempt) == 1) return new(HttpStatusCode.TooManyRequests);
             const string result = """
                 {"contractVersion":"1.0","candidates":[{"id":"REQ-LOGIN","title":"Sign in","description":"Users need sign in","languageCode":"en","confidence":0.95,"evidence":[{"sourceId":"SRC-INPUT","locator":"line 1","quote":"Users need sign in"}]}]}
                 """;
@@ -1362,7 +1481,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             {
                 Content = JsonContent.Create(new { candidates = new[] {
                     new { finishReason = "STOP", content = new { parts = new[] { new { text = result } } } }
-                } })
+                }, usageMetadata = new { promptTokenCount = 13, candidatesTokenCount = 18, totalTokenCount = 31 } })
             };
         }
     }
@@ -1374,6 +1493,7 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         {
             builder.UseSetting("Stitch:Enabled", "true");
             builder.UseSetting("Stitch:ApiKey", "fixture");
+            builder.UseSetting("RateLimiting:StitchRequestsPerMinute", "20");
             builder.ConfigureTestServices(services =>
             {
                 services.AddHttpClient<StitchMcpClient>().ConfigurePrimaryHttpMessageHandler(() => new StitchFixture(false));
@@ -1395,7 +1515,21 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         using var missingPolicy = await client.PostAsJsonAsync(path + "/stitch/designs/generate",
             new { prompt = "Library", deviceType = "MOBILE", consentGranted = true });
         Assert.Equal(HttpStatusCode.Forbidden, missingPolicy.StatusCode);
+        var legacyBody = new { prompt = "Library", deviceType = "MOBILE", confirmExternalProcessing = true };
+        using var legacyWithoutConsent = await client.PostAsJsonAsync(path + "/stitch/generate", legacyBody);
+        Assert.Equal(HttpStatusCode.Forbidden, legacyWithoutConsent.StatusCode);
         await DecideExternalAiPolicyAsync(client, true);
+        using var legacy = await client.PostAsJsonAsync(path + "/stitch/generate", legacyBody);
+        legacy.EnsureSuccessStatusCode();
+        var legacyCandidate = await legacy.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("candidate", legacyCandidate.GetProperty("status").GetString());
+        Assert.Equal("p-1", legacyCandidate.GetProperty("providerProjectId").GetString());
+        Assert.True(legacyCandidate.GetProperty("requiresUserConfirmation").GetBoolean());
+        Assert.Equal("projects/p-1/screens/s-1",
+            Assert.Single(legacyCandidate.GetProperty("screens").EnumerateArray()).GetProperty("name").GetString());
+        using var quota = await client.PostAsJsonAsync(path + "/stitch/generate",
+            new { prompt = "quota-fixture", deviceType = "MOBILE", confirmExternalProcessing = true });
+        Assert.Equal(HttpStatusCode.TooManyRequests, quota.StatusCode);
         using var generated = await client.PostAsJsonAsync(path + "/stitch/designs/generate",
             new { prompt = "Library", deviceType = "MOBILE", consentGranted = true });
         generated.EnsureSuccessStatusCode();
@@ -1430,6 +1564,28 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, withdrawn.StatusCode);
     }
 
+    [Fact]
+    public async Task Policy_history_is_paginated_private_and_distinct_from_current_consent()
+    {
+        const string path = "/api/policies/me/history";
+        using var owner = CreateClient(_factory.Owner);
+        using var outsider = CreateClient(_factory.OtherUser);
+        using var anonymous = _factory.CreateClient();
+        using var rejected = await anonymous.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+
+        await DecideExternalAiPolicyAsync(owner, true);
+        await DecideExternalAiPolicyAsync(owner, false);
+        var latest = Assert.Single((await owner.GetFromJsonAsync<JsonElement[]>(path + "?limit=1"))!);
+        Assert.Equal("external-ai", latest.GetProperty("key").GetString());
+        Assert.False(latest.GetProperty("accepted").GetBoolean());
+        Assert.False(latest.TryGetProperty("tokenHash", out _));
+        var earlier = Assert.Single((await owner.GetFromJsonAsync<JsonElement[]>(path + "?limit=1&offset=1"))!);
+        Assert.True(earlier.GetProperty("accepted").GetBoolean());
+        Assert.Equal(earlier.GetProperty("sha256").GetString(), latest.GetProperty("sha256").GetString());
+        Assert.Empty((await outsider.GetFromJsonAsync<JsonElement[]>(path))!);
+    }
+
     private static async Task DecideExternalAiPolicyAsync(HttpClient client, bool accepted)
     {
         using var published = await client.GetAsync("/api/policies");
@@ -1457,6 +1613,9 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
             var root = json.RootElement;
             var method = root.GetProperty("method").GetString();
             if (method == "notifications/initialized") return new(HttpStatusCode.Accepted);
+            if (method == "tools/call" && root.GetProperty("params").GetProperty("arguments")
+                .TryGetProperty("prompt", out var prompt) && prompt.GetString() == "quota-fixture")
+                return new(HttpStatusCode.TooManyRequests);
             var result = method == "initialize" ? """{"protocolVersion":"2025-03-26"}""" :
                 root.GetProperty("params").GetProperty("name").GetString() switch
                 {
@@ -1557,12 +1716,15 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
 
         private readonly bool _enableAiForTest;
         private readonly bool _enableOcrForTest;
+        private readonly int _aiRequestsPerMinute;
         public TestCandidateStore CandidateStore { get; } = new();
 
-        public WorkflowApiFactory(bool enableAiForTest = false, bool enableOcrForTest = false)
+        public WorkflowApiFactory(bool enableAiForTest = false, bool enableOcrForTest = false,
+            int aiRequestsPerMinute = 10)
         {
             _enableAiForTest = enableAiForTest;
             _enableOcrForTest = enableOcrForTest;
+            _aiRequestsPerMinute = aiRequestsPerMinute;
             Workspace = new Workspace { Name = "Owner workspace", OwnerUserId = Owner.Id };
             Project = new Project
             {
@@ -1585,6 +1747,8 @@ public sealed class ProjectWorkflowEndpointsTests : IDisposable
         {
             builder.UseSetting("ConnectionStrings:ReqvioraDatabase", "Host=localhost;Database=unused");
             builder.UseSetting("Jwt:Key", "workflow-test-signing-key-at-least-32-characters");
+            builder.UseSetting("RateLimiting:AiRequestsPerMinute",
+                _aiRequestsPerMinute.ToString(System.Globalization.CultureInfo.InvariantCulture));
             builder.UseSetting("Policies:external-ai:Published", "true");
             builder.UseSetting("Policies:external-ai:Version", "fixture-v1");
             builder.UseSetting("Policies:external-ai:Text", "Synthetic provider consent for isolated integration tests only.");

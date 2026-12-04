@@ -80,6 +80,7 @@ public sealed class StitchDesignTests
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests, "STITCH_HTTP_429")]
     [InlineData(HttpStatusCode.Forbidden, "STITCH_HTTP_403")]
+    [InlineData(HttpStatusCode.OK, "STITCH_INVALID_RESPONSE")]
     public async Task Provider_errors_are_sanitized_and_mutations_are_not_retried(HttpStatusCode status, string code)
     {
         var calls = 0;
@@ -91,6 +92,12 @@ public sealed class StitchDesignTests
             {
                 "initialize" => Rpc(1, """{"protocolVersion":"2025-03-26"}"""),
                 "notifications/initialized" => new(HttpStatusCode.Accepted),
+                _ when status == HttpStatusCode.OK => new(status)
+                {
+                    Content = new StringContent("""
+                        {"jsonrpc":"2.0","id":2,"error":{"message":"private provider details"},"result":{}}
+                        """, Encoding.UTF8, "application/json")
+                },
                 _ => new(status) { Content = new StringContent("private provider details") }
             };
         });

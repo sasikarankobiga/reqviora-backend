@@ -9,8 +9,10 @@ namespace Reqviora.Infrastructure.Services;
 public sealed class SupabaseFileStorageService(
     HttpClient http,
     IOptions<StorageOptions> options,
-    IFileThreatScanner threatScanner) : IFileStorageService
+    IFileThreatScanner threatScanner) : IFileStorageService, IPrivateObjectInventory
 {
+    public string InventoryScope => StorageInventoryRules.Hash("supabase\n" + http.BaseAddress + "\n" + options.Value.SupabaseBucket);
+
     public async Task<string> SaveAsync(Stream content, string fileName, CancellationToken cancellationToken = default)
     {
         var value = ValidateOptions();
@@ -88,6 +90,101 @@ public sealed class SupabaseFileStorageService(
         if (string.IsNullOrWhiteSpace(signed)) throw new InvalidDataException("Storage returned no signed URL.");
         return new Uri(http.BaseAddress!, signed.StartsWith("/storage/v1/", StringComparison.Ordinal)
             ? signed : "/storage/v1" + signed);
+    }
+
+    public async Task<PrivateInventoryPage> ListAsync(DateOnly day, CancellationToken ct)
+    {
+        var value = ValidateOptions();
+        var prefix = StorageInventoryRules.Prefix(day);
+        var scope = InventoryScope;
+        const int pageSize = 100;
+        var objects = new List<InventoryObject>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var ignored = 0;
+        for (var offset = 0; offset <= StorageInventoryRules.MaxEntries; offset += pageSize)
+        {
+            using var request = Authorized(HttpMethod.Post, $"storage/v1/object/list/{Escape(value.SupabaseBucket)}", value);
+            request.Content = JsonContent.Create(new { prefix, limit = pageSize, offset,
+                sortBy = new { column = "name", order = "asc" } });
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode) throw new IOException($"Private inventory returned HTTP {(int)response.StatusCode}.");
+            var body = await ExternalProviderProtocol.ReadBoundedAsync(response.Content, "Storage", 2_000_000, ct);
+            using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false });
+            if (json.RootElement.ValueKind != JsonValueKind.Array || json.RootElement.GetArrayLength() > pageSize)
+                throw new InvalidDataException("Invalid private inventory response.");
+            foreach (var item in json.RootElement.EnumerateArray())
+            {
+                if (objects.Count + ignored == StorageInventoryRules.MaxEntries)
+                    return new(scope, objects.ToArray(), ignored, true);
+                if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("name", out var name) ||
+                    name.ValueKind != JsonValueKind.String || !StorageInventoryRules.ManagedFileName().IsMatch(name.GetString()!) ||
+                    !item.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
+                    !id.TryGetGuid(out var objectId) || !item.TryGetProperty("updated_at", out var date) ||
+                    date.ValueKind != JsonValueKind.String || !date.TryGetDateTimeOffset(out var changed))
+                {
+                    ignored++;
+                    continue;
+                }
+                var key = prefix + "/" + name.GetString();
+                if (!seen.Add(key)) throw new InvalidDataException("Private inventory changed while paging.");
+                if (item.TryGetProperty("created_at", out var created) && created.ValueKind == JsonValueKind.String &&
+                    created.TryGetDateTimeOffset(out var createdAt) && createdAt > changed)
+                    changed = createdAt;
+                objects.Add(new(key, changed, $"{objectId:N}:{changed.UtcTicks}"));
+            }
+            if (json.RootElement.GetArrayLength() < pageSize) return new(scope, objects.ToArray(), ignored, false);
+        }
+        return new(scope, objects.ToArray(), ignored, true);
+    }
+
+    public async Task<PrivateInventoryBatch> ListPageAsync(DateOnly day, int limit, string? continuation, CancellationToken ct)
+    {
+        var value = ValidateOptions();
+        var prefix = StorageInventoryRules.Prefix(day) + "/";
+        using var request = Authorized(HttpMethod.Post, $"storage/v1/object/list-v2/{Escape(value.SupabaseBucket)}", value);
+        request.Content = JsonContent.Create(new { prefix, limit, cursor = continuation, with_delimiter = false,
+            sortBy = new { column = "name", order = "asc" } },
+            options: new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new IOException($"Paginated private inventory returned HTTP {(int)response.StatusCode}.");
+        var body = await ExternalProviderProtocol.ReadBoundedAsync(response.Content, "Storage", 2_000_000, ct);
+        using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false });
+        var root = json.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("objects", out var rows) ||
+            rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > limit ||
+            !root.TryGetProperty("hasNext", out var more) || more.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new InvalidDataException("Invalid paginated private inventory response.");
+
+        string? next = null;
+        if (more.GetBoolean())
+        {
+            if (!root.TryGetProperty("nextCursor", out var cursor) || cursor.ValueKind != JsonValueKind.String ||
+                cursor.GetString() is not { Length: > 0 and <= 2048 } nextValue || nextValue == continuation)
+                throw new InvalidDataException("Invalid private inventory continuation.");
+            next = nextValue;
+        }
+        var objects = new List<InventoryObject>();
+        var ignored = 0;
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("name", out var name) ||
+                name.ValueKind != JsonValueKind.String || name.GetString() is not { } key ||
+                !key.StartsWith(prefix, StringComparison.Ordinal) || !StorageInventoryRules.ManagedFileName().IsMatch(key[prefix.Length..]) ||
+                !row.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String || !id.TryGetGuid(out var objectId) ||
+                !row.TryGetProperty("updated_at", out var date) || date.ValueKind != JsonValueKind.String ||
+                !date.TryGetDateTimeOffset(out var changed))
+            {
+                ignored++;
+                continue;
+            }
+            if (row.TryGetProperty("created_at", out var created) && created.ValueKind == JsonValueKind.String &&
+                created.TryGetDateTimeOffset(out var createdAt) && createdAt > changed)
+                changed = createdAt;
+            objects.Add(new(key, changed, $"{objectId:N}:{changed.UtcTicks}"));
+        }
+        return new(objects.ToArray(), ignored, next);
     }
 
     private StorageOptions ValidateOptions()

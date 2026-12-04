@@ -22,6 +22,11 @@ public sealed class AiJob : AuditableEntity, IBusinessReference
     public string? Result { get; set; }
     public string? ErrorCode { get; set; }
     public string? ErrorMessage { get; set; }
+    [System.ComponentModel.DataAnnotations.MaxLength(32)]
+    public string? CompletionProvider { get; set; }
+    public int? InputTokens { get; set; }
+    public int? OutputTokens { get; set; }
+    public int? TotalTokens { get; set; }
     public int AttemptCount { get; set; }
     public int MaxAttempts { get; set; } = 3;
     public int TimeoutSeconds { get; set; } = 120;

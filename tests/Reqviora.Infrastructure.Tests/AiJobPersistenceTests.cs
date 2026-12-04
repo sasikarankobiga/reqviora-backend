@@ -185,6 +185,37 @@ public sealed class AiJobPersistenceTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Gemini_worker_records_reported_usage_or_exhausts_only_the_transport_budget(bool quota)
+    {
+        await using var database = await PersistenceDatabase.CreateAsync("sqlite");
+        await using var db = database.Open();
+        var (owner, project) = await SeedProjectAsync(db);
+        var job = NewJob(owner.Id, project.Id, "gemini-usage");
+        db.AiJobs.Add(job);
+        await db.SaveChangesAsync();
+        using var handler = new GeminiUsageHandler(quota);
+        using var http = new HttpClient(handler);
+        await using var provider = Provider(database, new GeminiAiService(http, Options.Create(new AiOptions
+        {
+            Enabled = true, GeminiModel = "fixture", GeminiApiKey = "fixture",
+            MaxAttempts = 2, BaseRetryMilliseconds = 10
+        })));
+        var worker = Worker(provider, Now);
+        Assert.True(await worker.ProcessOneAsync(default));
+        Assert.False(await worker.ProcessOneAsync(default));
+        Assert.Equal(quota ? 2 : 1, handler.Calls);
+        var stored = await db.AiJobs.AsNoTracking().SingleAsync(x => x.Id == job.Id);
+        Assert.Equal("gemini", stored.CompletionProvider);
+        Assert.Equal(quota ? AiJobState.Failed : AiJobState.Completed, stored.State);
+        Assert.Equal(quota ? null : (int?)12, stored.InputTokens);
+        Assert.Null(stored.OutputTokens);
+        Assert.Equal(quota ? null : (int?)20, stored.TotalTokens);
+        Assert.Equal(1, stored.AttemptCount);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Builder_suggestions_are_validated_before_durable_completion(bool valid)
@@ -397,6 +428,24 @@ public sealed class AiJobPersistenceTests
     {
         public Task<string> CompleteAsync(string prompt, CancellationToken cancellationToken = default) =>
             cancel ? Task.FromCanceled<string>(new CancellationToken(canceled: true)) : Task.FromResult(result);
+    }
+
+    private sealed class GeminiUsageHandler(bool quota) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(quota ? new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests) :
+                new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""
+                        {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"done"}]}}],
+                         "usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":-2,"totalTokenCount":20}}
+                        """, Encoding.UTF8, "application/json")
+                });
+        }
     }
 
     private sealed class CallbackAiService(Func<Task> callback) : IAIService

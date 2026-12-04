@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -18,6 +19,8 @@ public sealed class PoliciesController(ReqvioraDbContext db, IConfiguration conf
     public sealed record PolicyDecision([Required, StringLength(40)] string Key,
         [Required, StringLength(64)] string Version,
         [Required, RegularExpression("^[a-fA-F0-9]{64}$")] string Sha256, bool Accepted);
+    public sealed record PolicyDecisionReceipt(string Key, string Version, string Sha256,
+        bool Accepted, DateTimeOffset DecidedAt);
 
     private static readonly string[] Keys = ["terms", "privacy", "external-ai"];
 
@@ -39,9 +42,7 @@ public sealed class PoliciesController(ReqvioraDbContext db, IConfiguration conf
     public async Task<IActionResult> Status(CancellationToken ct)
     {
         var actor = ProjectApiAccess.RequireUserId(User);
-        var records = await db.AccountActionTokens.AsNoTracking().Where(x => x.UserId == actor &&
-            (x.Purpose == AccountActionPurpose.PolicyAcceptance || x.Purpose == AccountActionPurpose.ConsentWithdrawal))
-            .ToArrayAsync(ct);
+        var records = await Decisions(actor).ToArrayAsync(ct);
         return Ok(Published().Select(policy =>
         {
             var target = Target(policy);
@@ -51,6 +52,21 @@ public sealed class PoliciesController(ReqvioraDbContext db, IConfiguration conf
                 accepted = last?.Purpose == AccountActionPurpose.PolicyAcceptance,
                 decidedAt = last?.CreatedAt };
         }));
+    }
+
+    [Authorize, HttpGet("me/history")]
+    public async Task<ActionResult<PolicyDecisionReceipt[]>> History(
+        [FromQuery, Range(0, int.MaxValue)] int offset = 0,
+        [FromQuery, Range(1, 100)] int limit = 50, CancellationToken ct = default)
+    {
+        var actor = ProjectApiAccess.RequireUserId(User);
+        var decisions = Decisions(actor);
+        var records = db.Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite"
+            ? (await decisions.ToArrayAsync(ct)).OrderByDescending(x => x.CreatedAt)
+                .ThenByDescending(x => x.Purpose).ThenByDescending(x => x.Id).Skip(offset).Take(limit).ToArray()
+            : await decisions.OrderByDescending(x => x.CreatedAt)
+                .ThenByDescending(x => x.Purpose).ThenByDescending(x => x.Id).Skip(offset).Take(limit).ToArrayAsync(ct);
+        return Ok(records.Select(ToReceipt).OfType<PolicyDecisionReceipt>().ToArray());
     }
 
     [Authorize, HttpPost("me")]
@@ -76,6 +92,25 @@ public sealed class PoliciesController(ReqvioraDbContext db, IConfiguration conf
         return Ok(new { policy.Key, policy.Version, policy.Sha256, accepted = request.Accepted, decidedAt = now });
     }
 
-    private static string Target(PolicyDocument policy) => System.Text.Json.JsonSerializer.Serialize(
+    private IQueryable<AccountActionToken> Decisions(Guid actor) =>
+        db.AccountActionTokens.AsNoTracking().Where(x => x.UserId == actor && x.ConsumedAt != null &&
+            (x.Purpose == AccountActionPurpose.PolicyAcceptance || x.Purpose == AccountActionPurpose.ConsentWithdrawal));
+
+    private static PolicyDecisionReceipt? ToReceipt(AccountActionToken record)
+    {
+        try
+        {
+            return record.TargetValue is { } value && JsonSerializer.Deserialize<string[]>(value) is
+                [string key, string version, string digest] && Keys.Contains(key, StringComparer.Ordinal)
+                ? new(key, version, digest, record.Purpose == AccountActionPurpose.PolicyAcceptance, record.CreatedAt)
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string Target(PolicyDocument policy) => JsonSerializer.Serialize(
         new[] { policy.Key, policy.Version, policy.Sha256 });
 }

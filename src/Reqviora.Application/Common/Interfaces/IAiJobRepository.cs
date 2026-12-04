@@ -32,7 +32,9 @@ public interface IAiJobRepository
         string leaseOwner,
         string result,
         DateTimeOffset completedAt,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? provider = null,
+        AiTokenUsage? usage = null);
 
     Task<bool> CanExecuteAsync(Guid id, string leaseOwner, CancellationToken cancellationToken = default);
 
@@ -42,8 +44,10 @@ public interface IAiJobRepository
         string errorCode,
         string safeMessage,
         DateTimeOffset now,
-        TimeSpan retryDelay,
-        CancellationToken cancellationToken = default);
+        TimeSpan? retryDelay,
+        CancellationToken cancellationToken = default,
+        string? provider = null,
+        AiTokenUsage? usage = null);
 
     Task<AiJob?> RequestCancellationAsync(
         Guid id,

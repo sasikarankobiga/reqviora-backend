@@ -127,6 +127,10 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<DateTimeOffset?>("CompletedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("CompletionProvider")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
                     b.Property<Guid>("ConcurrencyToken")
                         .IsConcurrencyToken()
                         .HasColumnType("uniqueidentifier");
@@ -150,6 +154,9 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
 
+                    b.Property<int?>("InputTokens")
+                        .HasColumnType("int");
+
                     b.Property<DateTimeOffset?>("LastModifiedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -164,6 +171,9 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .HasColumnType("nvarchar(300)");
 
                     b.Property<int>("MaxAttempts")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("OutputTokens")
                         .HasColumnType("int");
 
                     b.Property<Guid>("OwnerId")
@@ -203,6 +213,9 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.Property<int>("TimeoutSeconds")
                         .HasColumnType("int");
 
+                    b.Property<int?>("TotalTokens")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ProjectId");
@@ -221,6 +234,68 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         });
 
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.AiUsageAttempt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long?>("FinishedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("HttpStatus")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("InputTokens")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("JobId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<int?>("OutputTokens")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("StartedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("TotalTokens")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RequestId");
+
+                    b.HasIndex("StartedUnix");
+
+                    b.HasIndex("ProjectId", "StartedUnix");
+
+                    b.ToTable("AiUsageAttempts");
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.Approval", b =>
@@ -1444,6 +1519,53 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.ToTable("PlatformSettingRevisions");
                 });
 
+            modelBuilder.Entity("Reqviora.Domain.Entities.PrivacyRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ApprovedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("ChangedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("CreatedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ExpiresUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("Package")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("Slot")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("State")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("State", "ExpiresUnix");
+
+                    b.HasIndex("UserId", "Kind", "Slot")
+                        .IsUnique();
+
+                    b.ToTable("PrivacyRequests");
+                });
+
             modelBuilder.Entity("Reqviora.Domain.Entities.Project", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2064,6 +2186,25 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.ToTable("ProjectPricing");
                 });
 
+            modelBuilder.Entity("Reqviora.Domain.Entities.RateLimitBucket", b =>
+                {
+                    b.Property<string>("Bucket")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<long>("Window")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("int");
+
+                    b.HasKey("Bucket", "Window");
+
+                    b.HasIndex("Window");
+
+                    b.ToTable("RateLimitBuckets");
+                });
+
             modelBuilder.Entity("Reqviora.Domain.Entities.RefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2305,6 +2446,93 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                     b.HasIndex("DraftVersionId", "ScreenId");
 
                     b.ToTable("ScreenActions");
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.StorageOrphanEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("FirstObservedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ObjectId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<long>("OccurredUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("PreviousFirstObservedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("PreviousVersion")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<bool?>("PreviouslyProtected")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("Protected")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObjectId", "OccurredUnix");
+
+                    b.ToTable("StorageOrphanEvents");
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.StorageOrphanObservation", b =>
+                {
+                    b.Property<string>("ObjectId")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("DayNumber")
+                        .HasColumnType("int");
+
+                    b.Property<long>("FirstObservedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("Protected")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.HasKey("ObjectId");
+
+                    b.HasIndex("Scope", "DayNumber");
+
+                    b.ToTable("StorageOrphanObservations");
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.SupportIncident", b =>
@@ -3193,6 +3421,15 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Reqviora.Domain.Entities.PrivacyRequest", b =>
+                {
+                    b.HasOne("Reqviora.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Reqviora.Domain.Entities.Project", b =>
                 {
                     b.HasOne("Reqviora.Domain.Entities.User", null)
@@ -3370,6 +3607,15 @@ namespace Reqviora.SqlServer.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("DraftVersionId", "ScreenId")
                         .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.StorageOrphanEvent", b =>
+                {
+                    b.HasOne("Reqviora.Domain.Entities.StorageOrphanObservation", null)
+                        .WithMany()
+                        .HasForeignKey("ObjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

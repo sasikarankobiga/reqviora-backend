@@ -12,20 +12,41 @@ public sealed class StitchOptions
     public bool Configured => Enabled && !string.IsNullOrWhiteSpace(ApiKey);
 }
 
-public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> options)
+public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> options, AiUsageRecorder? accounting = null)
 {
     internal const string Endpoint = "https://stitch.googleapis.com/mcp";
     private const string InitialVersion = "2025-03-26";
     private const int MaxResponseCharacters = 2_000_000;
 
+    internal async Task<T> ExecuteAsync<T>(Func<Session, CancellationToken, Task<T>> action, CancellationToken ct)
+    {
+        if (!options.Value.Configured)
+            throw new ExternalProviderException("STITCH_UNAVAILABLE", "Stitch requires authorized configuration.");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(options.Value.TimeoutSeconds, 10, 600)));
+        try { return await action(await ConnectAsync(deadline.Token), deadline.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new ExternalProviderException("STITCH_TIMEOUT", "Stitch timed out.");
+        }
+        catch (HttpRequestException)
+        {
+            throw new ExternalProviderException("STITCH_UNAVAILABLE", "Stitch could not be reached.");
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            throw new ExternalProviderException("STITCH_INVALID_RESPONSE", "Stitch returned an invalid design response.");
+        }
+    }
+
     public async Task<Session> ConnectAsync(CancellationToken ct)
     {
-        var session = new Session(http, options.Value.ApiKey);
+        var session = new Session(http, options.Value.ApiKey, accounting);
         await session.InitializeAsync(ct);
         return session;
     }
 
-    public sealed class Session(HttpClient http, string apiKey)
+    public sealed class Session(HttpClient http, string apiKey, AiUsageRecorder? accounting = null)
     {
         private string? _sessionId;
         private string _version = InitialVersion;
@@ -49,10 +70,11 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
 
         public async Task<JsonElement> CallAsync(string tool, object arguments, CancellationToken ct)
         {
-            var result = await RequestAsync("tools/call", new { name = tool, arguments }, ct);
+            var result = await RequestAsync("tools/call", new { name = tool, arguments }, ct,
+                trackUsage: tool is "generate_screen_from_text" or "generate_variants");
             if (result.TryGetProperty("isError", out var error) && error.ValueKind == JsonValueKind.True)
                 throw new ExternalProviderException("STITCH_TOOL_FAILED", "Stitch rejected the design operation.");
-            if (result.TryGetProperty("structuredContent", out var structured))
+            if (result.TryGetProperty("structuredContent", out var structured) && structured.ValueKind == JsonValueKind.Object)
                 return structured;
             if (result.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
                 foreach (var part in content.EnumerateArray())
@@ -60,7 +82,7 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
                         part.TryGetProperty("text", out var text) && text.GetString() is { } payload)
                     {
                         using var document = Parse(payload);
-                        return document.RootElement.Clone();
+                        if (document.RootElement.ValueKind == JsonValueKind.Object) return document.RootElement.Clone();
                     }
             throw InvalidResponse();
         }
@@ -81,11 +103,13 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
             throw InvalidResponse();
         }
 
-        private async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct)
+        private async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct, bool trackUsage = false)
         {
             var id = ++_nextId;
             using var request = Message(new { jsonrpc = "2.0", id, method, @params = parameters });
+            await using var tracked = trackUsage && accounting is not null ? await accounting.StartAsync("stitch", ct) : null;
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (tracked is not null) tracked.HttpStatus = (int)response.StatusCode;
             RequireSuccess(response);
             if (method == "initialize" && response.Headers.TryGetValues("Mcp-Session-Id", out var headers))
                 _sessionId = headers.Single();
@@ -94,7 +118,9 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
             {
                 using var document = Parse(await ExternalProviderProtocol.ReadBoundedAsync(
                     response.Content, "Stitch", MaxResponseCharacters, ct));
-                return Result(document.RootElement, id);
+                var result = Result(document.RootElement, id);
+                if (tracked is not null) tracked.BodyRead = true;
+                return result;
             }
             if (response.Content.Headers.ContentType?.MediaType != "text/event-stream")
                 throw InvalidResponse();
@@ -127,10 +153,15 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
                     var root = document.RootElement;
                     if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("id", out var key) &&
                         key.ValueKind == JsonValueKind.Number && key.TryGetInt32(out var responseId) && responseId == id)
-                        return Result(root, id);
+                    {
+                        var result = Result(root, id);
+                        if (tracked is not null) tracked.BodyRead = true;
+                        return result;
+                    }
                 }
             }
             throw InvalidResponse();
+
         }
 
         private HttpRequestMessage Message(object body)
@@ -145,7 +176,8 @@ public sealed class StitchMcpClient(HttpClient http, IOptions<StitchOptions> opt
 
         private static JsonElement Result(JsonElement root, int id)
         {
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("id", out var key) ||
+            if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("error", out _) ||
+                !root.TryGetProperty("id", out var key) ||
                 key.ValueKind != JsonValueKind.Number || !key.TryGetInt32(out var actual) || actual != id ||
                 !root.TryGetProperty("result", out var result) || result.ValueKind != JsonValueKind.Object)
                 throw InvalidResponse();

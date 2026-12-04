@@ -28,6 +28,11 @@ public class ReqvioraDbContext : DbContext
     public DbSet<LoginAudit> LoginAudits => Set<LoginAudit>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<AiJob> AiJobs => Set<AiJob>();
+    public DbSet<AiUsageAttempt> AiUsageAttempts => Set<AiUsageAttempt>();
+    public DbSet<PrivacyRequest> PrivacyRequests => Set<PrivacyRequest>();
+    public DbSet<RateLimitBucket> RateLimitBuckets => Set<RateLimitBucket>();
+    public DbSet<StorageOrphanObservation> StorageOrphanObservations => Set<StorageOrphanObservation>();
+    public DbSet<StorageOrphanEvent> StorageOrphanEvents => Set<StorageOrphanEvent>();
     public DbSet<VoiceTranscript> VoiceTranscripts => Set<VoiceTranscript>();
     public DbSet<VoiceTranscriptSegment> VoiceTranscriptSegments => Set<VoiceTranscriptSegment>();
 
@@ -65,6 +70,46 @@ public class ReqvioraDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<PrivacyRequest>(entity =>
+        {
+            entity.Property(x => x.Revision).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.UserId, x.Kind, x.Slot }).IsUnique();
+            entity.HasIndex(x => new { x.State, x.ExpiresUnix });
+            entity.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<AiUsageAttempt>(entity =>
+        {
+            entity.Property(x => x.Provider).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.Operation).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.Outcome).HasMaxLength(24).IsRequired();
+            entity.HasIndex(x => new { x.ProjectId, x.StartedUnix });
+            entity.HasIndex(x => x.RequestId);
+            entity.HasIndex(x => x.StartedUnix);
+        });
+        modelBuilder.Entity<RateLimitBucket>(entity =>
+        {
+            entity.Property(x => x.Bucket).HasMaxLength(64);
+            entity.HasKey(x => new { x.Bucket, x.Window });
+            entity.HasIndex(x => x.Window);
+        });
+        modelBuilder.Entity<StorageOrphanObservation>(entity =>
+        {
+            entity.HasKey(x => x.ObjectId);
+            entity.Property(x => x.ObjectId).HasMaxLength(64).IsUnicode(false);
+            entity.Property(x => x.Scope).HasMaxLength(64).IsUnicode(false);
+            entity.Property(x => x.Version).HasMaxLength(64).IsUnicode(false);
+            entity.Property(x => x.Revision).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.Scope, x.DayNumber });
+        });
+        modelBuilder.Entity<StorageOrphanEvent>(entity =>
+        {
+            entity.Property(x => x.ObjectId).HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(x => x.Version).HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(x => x.PreviousVersion).HasMaxLength(64).IsUnicode(false);
+            entity.HasIndex(x => new { x.ObjectId, x.OccurredUnix });
+            entity.HasOne<StorageOrphanObservation>().WithMany().HasForeignKey(x => x.ObjectId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
         BusinessReferenceConfiguration.Configure(modelBuilder, Database.IsNpgsql(), Database.IsSqlServer());
         DraftPersistenceConfiguration.Configure(modelBuilder, Database.IsSqlServer());
         BillingPersistenceConfiguration.Configure(modelBuilder, Database.IsSqlServer());

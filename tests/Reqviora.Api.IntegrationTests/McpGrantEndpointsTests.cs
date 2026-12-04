@@ -220,18 +220,35 @@ public sealed class McpGrantEndpointsTests
             IdempotencyKey = "first-job", State = AiJobState.Running, AttemptCount = 3,
             CreatedAt = now.AddMinutes(-5), LeaseExpiresAtUnixTimeMilliseconds = now.AddSeconds(-1).ToUnixTimeMilliseconds()
         };
-        db.AiJobs.Add(job);
+        db.AiJobs.AddRange(job, new AiJob
+        {
+            ProjectId = job.ProjectId, OwnerId = job.OwnerId, Prompt = "private-test-completed",
+            IdempotencyKey = "completed-usage", State = AiJobState.Completed, CompletionProvider = "gemini",
+            TotalTokens = 20, CreatedAt = now.AddMinutes(-10), CompletedAt = now.AddMinutes(-9)
+        });
         await db.SaveChangesAsync();
 
         using var owner = factory.Authenticated(factory.Owner);
         using var forbidden = await owner.GetAsync("/api/admin/ai-jobs/health");
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var forbiddenUsage = await owner.GetAsync($"/api/admin/ai-jobs/{job.Id}/usage");
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenUsage.StatusCode);
 
         using var admin = factory.Authenticated(factory.Admin);
         var payload = await admin.GetStringAsync("/api/admin/ai-jobs?status=processing&type=completion&pageSize=1");
         Assert.DoesNotContain("private-test-", payload);
         var page = JsonSerializer.Deserialize<AdminAiJobPage>(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         Assert.Equal(job.Id, Assert.Single(page.Items).Id);
+        var usage = await admin.GetFromJsonAsync<AdminAiJobUsage>($"/api/admin/ai-jobs/{job.Id}/usage");
+        Assert.Equal(job.OwnerId, usage!.UserId);
+        Assert.Null(usage.Provider);
+        Assert.Null(usage.TotalTokens);
+        var summary = Assert.Single((await admin.GetFromJsonAsync<AdminAiUsageSummary[]>(
+            "/api/admin/ai-jobs/usage/summary"))!);
+        Assert.Equal("gemini", summary.Provider);
+        Assert.Equal(1, summary.CompletedJobs);
+        Assert.Equal(1, summary.JobsWithReportedTotal);
+        Assert.Equal(20, summary.ReportedTotalTokens);
         var stats = await admin.GetFromJsonAsync<AiQueueStatistics>("/api/admin/ai-jobs/statistics");
         Assert.Equal(1, stats!.Processing);
         Assert.Equal(1, stats.StaleJobs);

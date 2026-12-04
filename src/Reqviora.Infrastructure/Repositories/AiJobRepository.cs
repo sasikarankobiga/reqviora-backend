@@ -125,7 +125,9 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
         string leaseOwner,
         string result,
         DateTimeOffset completedAt,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        string? provider = null,
+        AiTokenUsage? usage = null) =>
         await WithProjectAccess(db.AiJobs, write: true)
             .Where(job => job.Id == id &&
                 job.State == AiJobState.Running &&
@@ -134,6 +136,10 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(job => job.State, AiJobState.Completed)
                 .SetProperty(job => job.Result, result)
+                .SetProperty(job => job.CompletionProvider, provider)
+                .SetProperty(job => job.InputTokens, usage == null ? null : usage.InputTokens)
+                .SetProperty(job => job.OutputTokens, usage == null ? null : usage.OutputTokens)
+                .SetProperty(job => job.TotalTokens, usage == null ? null : usage.TotalTokens)
                 .SetProperty(job => job.ErrorCode, (string?)null)
                 .SetProperty(job => job.ErrorMessage, (string?)null)
                 .SetProperty(job => job.CompletedAt, completedAt)
@@ -149,8 +155,10 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
         string errorCode,
         string safeMessage,
         DateTimeOffset now,
-        TimeSpan retryDelay,
-        CancellationToken cancellationToken = default)
+        TimeSpan? retryDelay,
+        CancellationToken cancellationToken = default,
+        string? provider = null,
+        AiTokenUsage? usage = null)
     {
         var job = await db.AiJobs.AsNoTracking().SingleOrDefaultAsync(
             candidate => candidate.Id == id &&
@@ -163,7 +171,8 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
                 ? AiJobFailureDisposition.Cancelled
                 : AiJobFailureDisposition.LeaseLost;
 
-        var exhausted = job.AttemptCount >= job.MaxAttempts;
+        var exhausted = retryDelay is null || job.AttemptCount >= job.MaxAttempts;
+        var availableAt = (now + (exhausted ? TimeSpan.Zero : retryDelay.GetValueOrDefault())).ToUnixTimeMilliseconds();
         var updated = await db.AiJobs
             .Where(candidate => candidate.Id == id &&
                 candidate.State == AiJobState.Running &&
@@ -174,8 +183,11 @@ public sealed class AiJobRepository(ReqvioraDbContext db) : IAiJobRepository
                     exhausted ? AiJobState.Failed : AiJobState.Pending)
                 .SetProperty(candidate => candidate.ErrorCode, errorCode)
                 .SetProperty(candidate => candidate.ErrorMessage, safeMessage)
-                .SetProperty(candidate => candidate.AvailableAtUnixTimeMilliseconds,
-                    exhausted ? now.ToUnixTimeMilliseconds() : now.Add(retryDelay).ToUnixTimeMilliseconds())
+                .SetProperty(candidate => candidate.CompletionProvider, provider)
+                .SetProperty(candidate => candidate.InputTokens, usage == null ? null : usage.InputTokens)
+                .SetProperty(candidate => candidate.OutputTokens, usage == null ? null : usage.OutputTokens)
+                .SetProperty(candidate => candidate.TotalTokens, usage == null ? null : usage.TotalTokens)
+                .SetProperty(candidate => candidate.AvailableAtUnixTimeMilliseconds, availableAt)
                 .SetProperty(candidate => candidate.CompletedAt,
                     exhausted ? now : (DateTimeOffset?)null)
                 .SetProperty(candidate => candidate.LeaseOwner, (string?)null)

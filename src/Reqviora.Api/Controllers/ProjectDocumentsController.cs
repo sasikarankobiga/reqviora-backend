@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Reqviora.Application.Common.Interfaces;
 using Reqviora.Application.Features.Documents;
@@ -12,12 +13,13 @@ using Reqviora.Application.Features.PlatformSettings;
 using Reqviora.Domain.Entities;
 using Reqviora.Infrastructure.Persistence;
 using Reqviora.Api.Features.ProjectWorkflow;
+using Reqviora.Api.Features.Authentication;
 
 namespace Reqviora.Api.Controllers;
 
 [ApiController, Authorize, Route("api/projects/{projectId:guid}/documents")]
 public sealed class ProjectDocumentsController(ReqvioraDbContext db, IFileStorageService storage,
-    IPlatformSettings settings) : ControllerBase
+    IPlatformSettings settings, IConfiguration configuration) : ControllerBase
 {
     private static readonly IReadOnlyDictionary<string, string> AllowedExtensions =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -87,12 +89,25 @@ public sealed class ProjectDocumentsController(ReqvioraDbContext db, IFileStorag
     }
 
     [HttpPost("{documentId:guid}/parse")]
-    public async Task<IActionResult> Parse(Guid projectId, Guid documentId,
-        [FromServices] IDocumentTextParser parser,
-        [FromServices] IDocumentOcrProvider ocr,
-        CancellationToken ct)
+    public Task<IActionResult> Parse(Guid projectId, Guid documentId,
+        [FromServices] IDocumentTextParser parser, CancellationToken ct) =>
+        ParseCoreAsync(projectId, documentId, parser, null, ct);
+
+    [HttpPost("{documentId:guid}/ocr")]
+    [EnableRateLimiting("ai-submit")]
+    public Task<IActionResult> Recognize(Guid projectId, Guid documentId,
+        [FromServices] IDocumentTextParser parser, [FromServices] IDocumentOcrProvider ocr, CancellationToken ct) =>
+        ParseCoreAsync(projectId, documentId, parser, ocr, ct);
+
+    private async Task<IActionResult> ParseCoreAsync(Guid projectId, Guid documentId,
+        IDocumentTextParser parser, IDocumentOcrProvider? ocr, CancellationToken ct)
     {
-        await ProjectApiAccess.RequireWriteAsync(db, projectId, ProjectApiAccess.RequireUserId(User), ct);
+        var actor = ProjectApiAccess.RequireUserId(User);
+        await ProjectApiAccess.RequireWriteAsync(db, projectId, actor, ct);
+        if (ocr is not null && !await ExternalAiConsent.HasCurrentAsync(db, configuration, actor, ct))
+            return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
+        if (ocr is { IsEnabled: false })
+            return Problem(statusCode: 503, title: "External OCR is unavailable.");
         var document = await db.ProjectDocuments.AsNoTracking()
             .SingleOrDefaultAsync(item => item.ProjectId == projectId && item.Id == documentId, ct);
         if (document is null) return NotFound();
@@ -131,12 +146,23 @@ public sealed class ProjectDocumentsController(ReqvioraDbContext db, IFileStorag
             await using var stream = await storage.OpenReadAsync(document.StoragePath, ct);
             var input = new DocumentInputRequest(projectId, document.Id, document.FileName, mediaType, stream.Length);
             var result = await parser.ParseAsync(input, stream, ct);
-            if (result.Segments.Count == 0 && mediaType == "application/pdf" && ocr.IsEnabled)
+            if (result.Segments.Count == 0 && mediaType == "application/pdf" && ocr is not null)
             {
                 try
                 {
                     await using var ocrStream = await storage.OpenReadAsync(document.StoragePath, ct);
+                    if (!await ExternalAiConsent.HasCurrentAsync(db, configuration, actor, ct))
+                    {
+                        await MarkFailedAsync(documentId, claimToken, "external_ai_consent_required", ct);
+                        return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
+                    }
                     var ocrResult = await ocr.RecognizeAsync(input, ocrStream, ct);
+                    if (!await ExternalAiConsent.HasCurrentAsync(db, configuration, actor, ct))
+                    {
+                        await MarkFailedAsync(documentId, claimToken, "external_ai_consent_required", ct);
+                        return Problem(statusCode: 403, title: "Current external AI policy acceptance is required.");
+                    }
+                    await ProjectApiAccess.RequireWriteAsync(db, projectId, actor, ct);
                     result = ocrResult with
                     {
                         Warnings = result.Warnings.Concat(ocrResult.Warnings).Distinct().ToArray()
