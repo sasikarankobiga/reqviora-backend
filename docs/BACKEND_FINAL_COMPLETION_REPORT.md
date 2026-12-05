@@ -1,7 +1,7 @@
 # Backend final completion report
 
 Evidence date: 2026-12-05 (Asia/Colombo)
-Status: **local completion gates passed; GitHub delivery evidence pending at this document revision**
+Status: **local completion gates passed; pull request open; GitHub CI passed for the recorded delivery revision**
 
 ## Scope and baseline
 
@@ -92,5 +92,12 @@ The completion batch adds the requested audit, database, security, provider, pri
 
 ## GitHub delivery
 
-- Local implementation commit: `a90eae03cda3711200a2f7412ffdca8fbeca5ac6`.
-- Documentation commit, pushed remote commit, pull request URL, branch-protection observation and CI run result: pending at this document revision and must be filled from GitHub evidence without guessing.
+- Implementation commit: `a90eae03cda3711200a2f7412ffdca8fbeca5ac6`.
+- Documentation commit: `d4367117cd30440c95dd994b7cb7907235c2eeed`.
+- Secret-scan false-positive remediation/allowlist commits culminate at `613ec0091d521bcedc63b883c9728bafb0399436`; the allowlist is restricted to two exact historical privacy-policy prose fingerprints.
+- Remote branch: `origin/Kobiga`.
+- Pull request: [#68 — Complete backend audit, privacy export, and release evidence](https://github.com/sasikarankobiga/reqviora-backend/pull/68), targeting `develop`.
+- GitHub Actions: [Backend CI run #290](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/47479066501) passed for `613ec0091d521bcedc63b883c9728bafb0399436`; both `build-and-test` and `secret-scan` completed successfully.
+- The repository-level rulesets endpoint returned an empty list. The GitHub App could not read the legacy `develop` branch-protection endpoint (HTTP 403), so no stronger branch-protection claim is made.
+- The pull request is mergeable and open, with no submitted review or requested reviewer at the recorded check. It was not merged because human review/approval remains outstanding.
+- This report-only record update follows the green revision above; the pull request checks for its current head remain the release authority.
