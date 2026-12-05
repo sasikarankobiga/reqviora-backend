@@ -13,7 +13,7 @@ namespace Reqviora.Api.Controllers;
 
 [ApiController, Authorize(Policy = AuthorizationPolicies.Administrator), Route("api/admin/privacy/deletions")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class AdminPrivacyController(ReqvioraDbContext db, TimeProvider clock) : ControllerBase
+public sealed class AdminPrivacyController(ReqvioraDbContext db, TimeProvider clock, IConfiguration configuration) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<PrivacyReceipt[]>> List([FromQuery, Range(0, 1_000_000)] int offset = 0,
@@ -23,9 +23,10 @@ public sealed class AdminPrivacyController(ReqvioraDbContext db, TimeProvider cl
                 x.State == PrivacyRequestState.PendingReview)
             .OrderBy(x => x.CreatedUnix).ThenBy(x => x.Id).Skip(offset).Take(limit)
             .Select(x => new PrivacyReceipt.Row(x.Id, x.UserId, x.Kind, x.State,
-                x.CreatedUnix, x.ChangedUnix, x.ExpiresUnix, x.Revision)).ToArrayAsync(ct);
+                x.CreatedUnix, x.ChangedUnix, x.ExpiresUnix, x.ExecuteAfterUnix, x.ExecutionAttempts,
+                x.LastFailureCode, x.Revision)).ToArrayAsync(ct);
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
-        return Ok(rows.Select(x => PrivacyReceipt.From(x, now)).ToArray());
+        return Ok(rows.Select(x => PrivacyReceipt.From(x, now, ExecutionEnabled)).ToArray());
     }
 
     [HttpPost("{id:guid}/approve"), EnableRateLimiting("authentication")]
@@ -38,12 +39,18 @@ public sealed class AdminPrivacyController(ReqvioraDbContext db, TimeProvider cl
         if (request.UserId == actor) return Forbid();
         if (request.State != PrivacyRequestState.PendingReview || request.Revision != body.ExpectedRevision)
             return Conflict(new { code = "privacy_request_changed" });
-        request.State = PrivacyRequestState.ApprovedHold;
+        var now = clock.GetUtcNow().ToUnixTimeSeconds();
+        var waitingDays = Math.Clamp(configuration.GetValue("Privacy:DeletionWaitingDays", 30), 1, 90);
+        request.State = PrivacyRequestState.Scheduled;
+        request.ExecuteAfterUnix = checked(now + waitingDays * 86400L);
         request.ApprovedBy = actor;
-        request.ChangedUnix = clock.GetUtcNow().ToUnixTimeSeconds();
+        request.ChangedUnix = now;
         request.Revision = Guid.NewGuid();
-        db.AuditEvents.Add(PrivacyReceipt.Audit(actor, id, "approved-hold", 200, request.ChangedUnix));
+        db.AuditEvents.Add(PrivacyReceipt.Audit(actor, id, "approved-waiting", 200, request.ChangedUnix));
         await db.SaveChangesAsync(ct);
-        return Ok(PrivacyReceipt.From(request, request.ChangedUnix));
+        return Ok(PrivacyReceipt.From(request, request.ChangedUnix, ExecutionEnabled));
     }
+
+    // The registered production executor is policy-blocked until owner/legal approval.
+    private bool ExecutionEnabled => false;
 }

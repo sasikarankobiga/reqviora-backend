@@ -73,8 +73,11 @@ public class ReqvioraDbContext : DbContext
         modelBuilder.Entity<PrivacyRequest>(entity =>
         {
             entity.Property(x => x.Revision).IsConcurrencyToken();
+            entity.Property(x => x.LeaseOwner).HasMaxLength(200);
+            entity.Property(x => x.LastFailureCode).HasMaxLength(64).IsUnicode(false);
             entity.HasIndex(x => new { x.UserId, x.Kind, x.Slot }).IsUnique();
             entity.HasIndex(x => new { x.State, x.ExpiresUnix });
+            entity.HasIndex(x => new { x.State, x.ExecuteAfterUnix, x.LeaseExpiresUnix });
             entity.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
         });
         modelBuilder.Entity<AiUsageAttempt>(entity =>

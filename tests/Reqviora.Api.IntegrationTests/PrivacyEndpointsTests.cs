@@ -215,7 +215,10 @@ public sealed partial class AccountSecurityEndpointsTests
         using var approved = await admin.PostAsJsonAsync(approval, transition);
         approved.EnsureSuccessStatusCode();
         var held = (await approved.Content.ReadFromJsonAsync<PrivacyReceipt>())!;
-        Assert.Equal("approved_hold", held.Status);
+        Assert.Equal("approved_waiting", held.Status);
+        Assert.NotNull(held.ExecuteAfterAt);
+        Assert.InRange(held.ExecuteAfterAt.Value,
+            DateTimeOffset.UtcNow.AddDays(29), DateTimeOffset.UtcNow.AddDays(31));
         Assert.False(held.ExecutionEnabled);
         using var ownRequest = await admin.PostAsJsonAsync(path,
             new { currentPassword = "Initial-Password-123!", confirmation = "DELETE MY ACCOUNT" });
