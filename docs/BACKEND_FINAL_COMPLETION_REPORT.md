@@ -1,7 +1,7 @@
 # Backend final completion report
 
 Evidence date: 2026-12-05 (Asia/Colombo)
-Status: **follow-up PR #70 open; local gates passed; GitHub CI running; independent review pending**
+Status: **follow-up PR #70 open; local gates and GitHub CI passed; independent review pending**
 
 ## Scope and baseline
 
@@ -109,4 +109,4 @@ The completion batch adds the requested audit, database, security, provider, pri
 - PR #69 (`backend-remaining-01-02-04-05`) was merged on 2026-12-05 without any submitted review recorded by GitHub. This is a process-gate exception, not evidence of independent review.
 - The follow-up work is based on fetched `develop` commit `c3bb55c00005a916d6fa35a77d59db226e051931`. Release build passes with 0 warnings/errors; final full solution rerun passes 506 tests, with 20 opt-in/environmental skips and no failures. One earlier run hit a transient SQLite test-fixture concurrency error; the isolated API suite and full suite both passed on rerun.
 - No live Supabase connection or migration was used. The new PostgreSQL verifier only inspects catalog metadata in a read-only transaction and is wired into CI; local execution awaits CI/PostgreSQL availability.
-- Follow-up commit is published as PR [#70](https://github.com/sasikarankobiga/reqviora-backend/pull/70), targeting `develop`. The first CI attempt exposed a relative verifier-file path inside the PostgreSQL client container; the workflow now uses its mounted absolute path. Re-run exact-head CI and independent review are still required before merge.
+- Follow-up commit is published as PR [#70](https://github.com/sasikarankobiga/reqviora-backend/pull/70), targeting `develop`. After correcting the mounted absolute path for the PostgreSQL client container, exact-head CI run [#299](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/47490668947) passed both `build-and-test` and `secret-scan`. Independent review/approval remains pending; do not merge before review.
