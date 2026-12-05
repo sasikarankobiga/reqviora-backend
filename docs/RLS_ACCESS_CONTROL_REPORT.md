@@ -2,6 +2,8 @@
 
 Status: source and isolated test design verified; live database verification blocked by missing authorized disposable PostgreSQL/Supabase infrastructure.
 
+The follow-up adds `tools/database/verify-postgres-security-readonly.sql` and runs it in CI against the ephemeral PostgreSQL service. The script is metadata-only and read-only; it reports grants/policies and does not simulate PostgREST/Data API JWT behavior. Local execution was not possible because psql/Docker are unavailable. RLS must still be reported as **not live-database verified** until disposable native tests and the actor matrix below pass.
+
 ## Current enforcement model
 
 - ASP.NET Core JWT/session validation and project authorization enforce end-user access at the API.
