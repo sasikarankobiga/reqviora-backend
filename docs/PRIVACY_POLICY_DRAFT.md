@@ -9,7 +9,7 @@ REQVIORA's legal entity name, address, privacy contact, applicable jurisdiction,
 
 ## Data the backend processes
 
-- Account/profile: email address, display name, password hash, verification/MFA state, optional private profile image and account reference.
+- Account and profile records include the email address, display name, password hash, verification/MFA state, optional private profile image and account reference.
 - Security/session: refresh-token hashes, action-token hashes/protected challenge data, login attempts, device label, IP address, session/revocation state, audit events and recovery-code hashes.
 - Project/collaboration: owned projects, workspace/member roles, invitations, drafts, versions, approvals, requirements, clarifications, screens/features/navigation/components and approved revisions.
 - Uploaded/input content: document metadata and private objects, parsed text/evidence, OCR results, voice audio/transcripts, user prompts and review decisions.
