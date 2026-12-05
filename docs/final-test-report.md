@@ -1,5 +1,7 @@
 # Final test report
 
+> Historical test record. The current counts and explicit skips are in [BACKEND_TEST_REPORT.md](BACKEND_TEST_REPORT.md).
+
 | Check | Result |
 | --- | --- |
 | Debug build | PASS, 0 warnings/errors |

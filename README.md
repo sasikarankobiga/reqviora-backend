@@ -1,8 +1,8 @@
 # REQVIORA Backend
 
-Frontend routes, payloads, concurrency rules, approvals, and export integration are documented in [docs/frontend-api.md](docs/frontend-api.md).
-
 Clean Architecture foundation for the REQVIORA API, targeting .NET 10 and PostgreSQL.
+
+Current backend evidence: [completion audit](docs/BACKEND_COMPLETE_AUDIT.md) · [API reference](docs/BACKEND_API_REFERENCE.md) · [test report](docs/BACKEND_TEST_REPORT.md) · [security audit](docs/SECURITY_AUDIT.md) · [local setup](docs/LOCAL_SETUP_GUIDE.md) · [final completion report](docs/BACKEND_FINAL_COMPLETION_REPORT.md).
 
 ## Projects
 
@@ -15,7 +15,7 @@ Clean Architecture foundation for the REQVIORA API, targeting .NET 10 and Postgr
 
 ### Prerequisites
 
-- .NET SDK 10.0.400 or newer 10.0 feature-band patch
+- .NET SDK selected by `global.json` (10.0.404 at the current verification commit)
 - PostgreSQL 16+, or Docker Desktop with Docker Compose
 
 ### Option 1: Docker Compose
@@ -110,11 +110,9 @@ dotnet ef database update --project src/Reqviora.Infrastructure --startup-projec
 
 ## Current implementation status
 
-Day 1 provides API hosting, dependency injection, EF Core/PostgreSQL persistence registration, Swagger, CORS, health checks, centralized error responses, and safe configuration.
+The backend contains the API host, Application/Domain/Infrastructure layers, PostgreSQL and SQL Server EF providers, authentication and MFA, owner/member authorization, projects and requirements, privacy/export workflows, documents and OCR adapters, AI/voice orchestration, Blueprint generation/validation, billing gates, administration, audit, retention and health checks. Optional network providers and real payments remain disabled until their credentials and business approvals are supplied.
 
-Day 2 provides password-hashed registration and login, signed JWT access tokens, hashed/rotating refresh-token sessions, logout/revocation, the authenticated `GET /api/users/me` endpoint, and owner-scoped protection on the existing project endpoints. Full Project Get/Update behavior remains part of Day 3.
-
-Day 3 completes authenticated project creation, owner-scoped listing, single-project retrieval, and metadata updates. Project ownership always comes from the validated JWT claim; request bodies cannot assign or change the owner. Requests for another user's project return `404` without revealing whether that project exists.
+The 2026-12-05 completion run found and test-first fixed a personal-data export coverage gap. Local builds, xUnit suites, contract executables, provider-independent checks, model snapshots and HTTP runtime probes are recorded in [BACKEND_TEST_REPORT.md](docs/BACKEND_TEST_REPORT.md). Live providers, native disposable databases and production deployment are not claimed.
 
 ### Authentication endpoints
 
@@ -179,7 +177,7 @@ Use the private backend database connection; do not expose `reqviora_review`
 through the Supabase Data API. See [database deployment checks](docs/database/core-workflow-deployment.md).
 `/health/ready` also probes the review tables and expected columns without writing data.
 
-## Kobiga backend assignment
+## Blueprint and input-pipeline coverage
 
 | Tasks | Implementation and verification |
 | --- | --- |

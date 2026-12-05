@@ -1,5 +1,7 @@
 # Final backend readiness
 
+> Historical readiness record. Current evidence is maintained in [BACKEND_FINAL_COMPLETION_REPORT.md](BACKEND_FINAL_COMPLETION_REPORT.md) and [BACKEND_TEST_REPORT.md](BACKEND_TEST_REPORT.md). The older counts and branches below are retained only for traceability.
+
 ## Final-five task follow-up
 
 The follow-up work on `feature/final-five-backend-tasks` is documented in `final-five-backend-tasks.md`. It adds immutable MCP approved-revision reads, least-privilege administrator project responses, independent user session controls, provider-backed Blueprint validation, and centralized administrator MFA policy enforcement. These changes require the final full regression and deployment verification before any production-readiness claim.
