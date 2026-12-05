@@ -1,13 +1,13 @@
 # Backend final completion report
 
 Evidence date: 2026-12-05 (Asia/Colombo)
-Status: **local completion gates passed; pull request open; GitHub CI passed for the recorded delivery revision**
+Status: **follow-up implementation complete locally; PR #69 merged before its independent-review gate; follow-up PR/checks pending**
 
 ## Scope and baseline
 
 - Repository: `https://github.com/sasikarankobiga/reqviora-backend.git` only.
-- Working branch: `Kobiga`; integration target: `develop`.
-- Starting commit: `c58c91d6fe4aafba8fbd5bd76b770a18aa22d7f0`, identical to `origin/develop` and `origin/Kobiga` at inspection time.
+- Working branch: `workstreams/backend-autonomous-completion-20261205`; integration target: `develop`.
+- Starting commit: `c3bb55c00005a916d6fa35a77d59db226e051931`, the fetched `origin/develop` after PR #69 merged.
 - `origin/main` was 289 commits behind the working baseline and was not used as the integration target.
 - No frontend repository was cloned, opened, built, tested or modified.
 - No application was deployed, no production/shared database was changed, and no real payment or provider was enabled.
@@ -27,6 +27,8 @@ The detailed module, endpoint and data-flow evidence is in [BACKEND_COMPLETE_AUD
 
 ## Implemented fix
 
+This follow-up adds a safety guard preventing the policy-blocked account deletion executor from leasing/attempting requests even if the feature flag is accidentally enabled. It bounds retries and records terminal exhaustion. Lifecycle tests cover blocked execution, competing workers, cancellation/lease races, worker restart recovery and retry exhaustion. An opt-in native-provider concurrency test is skipped unless an explicitly configured disposable database is supplied.
+
 Commit `a90eae03cda3711200a2f7412ffdca8fbeca5ac6` fixes an independently reproduced personal-data export gap. The export now includes complete owned project metadata, owned requirements, owned document metadata and segments, the user's privacy-request history including the active export request, and user-scoped security audit history. Cross-user data remains excluded.
 
 The change was test-driven: the new integration test failed first on the missing owned-project description, then passed after the implementation. The full API integration suite passed afterward.
@@ -38,7 +40,7 @@ The change was test-driven: the new integration test failed first on the missing
 | Restore | PASS |
 | Debug build | PASS |
 | Release build | PASS |
-| xUnit solution | PASS: 496 passed, 0 failed, 19 explicitly skipped, 515 discovered |
+| xUnit solution | PASS: 506 passed, 0 failed, 20 explicitly skipped, 526 discovered. An initial run had one transient SQLite test-fixture concurrency failure; isolated API suite and final full-suite rerun passed. |
 | Offline contract executables | PASS: 236 passed, 0 failed |
 | PostgreSQL EF model | PASS: no pending model changes |
 | SQL Server EF model | PASS: no pending model changes |
@@ -59,7 +61,7 @@ A Release Kestrel process started with a synthetic unreachable loopback database
 - Liveness load: 100/100 successful at concurrency 16; p95 16.30 ms and measured 3,966.55 requests/s on the documented workstation.
 - The global 120 requests/minute partition returned HTTP 429 after the budget was exceeded.
 
-These results are a loopback middleware/runtime regression reference, not production capacity or database-backed latency. See [BACKEND_PERFORMANCE_REPORT.md](BACKEND_PERFORMANCE_REPORT.md).
+The current follow-up load-harness run tested 5/10/25/50 concurrent loopback liveness requests (90/90 HTTP 200). Throughput ranged 867–7,751 requests/s, with p95 2.91–6.22 ms. Short sample CPU readings are quantized and not capacity evidence. See [BACKEND_PERFORMANCE_RESULTS.md](BACKEND_PERFORMANCE_RESULTS.md).
 
 ## Security, privacy and retention
 
@@ -101,3 +103,10 @@ The completion batch adds the requested audit, database, security, provider, pri
 - The repository-level rulesets endpoint returned an empty list. The GitHub App could not read the legacy `develop` branch-protection endpoint (HTTP 403), so no stronger branch-protection claim is made.
 - The pull request is mergeable and open, with no submitted review or requested reviewer at the recorded check. It was not merged because human review/approval remains outstanding.
 - This report-only record update follows the green revision above; the pull request checks for its current head remain the release authority.
+
+## Follow-up delivery state
+
+- PR #69 (`backend-remaining-01-02-04-05`) was merged on 2026-12-05 without any submitted review recorded by GitHub. This is a process-gate exception, not evidence of independent review.
+- The follow-up work is based on fetched `develop` commit `c3bb55c00005a916d6fa35a77d59db226e051931`. Release build passes with 0 warnings/errors; final full solution rerun passes 506 tests, with 20 opt-in/environmental skips and no failures. One earlier run hit a transient SQLite test-fixture concurrency error; the isolated API suite and full suite both passed on rerun.
+- No live Supabase connection or migration was used. The new PostgreSQL verifier only inspects catalog metadata in a read-only transaction and is wired into CI; local execution awaits CI/PostgreSQL availability.
+- No commit, push, or follow-up PR has yet been created for this local follow-up revision. Do not treat it as delivered until CI is green and an independent reviewer approves it.

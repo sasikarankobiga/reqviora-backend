@@ -48,6 +48,9 @@ jobs:
           global-json-file: global.json
       - name: Test read-only provider verification helpers
         run: python3 .github/scripts/test-payhere-readback.py
+      - name: Test backend load harness safeguards
+        shell: pwsh
+        run: .github/scripts/test-backend-load-harness.ps1
       - name: Restore tools and dependencies
         run: |
           dotnet tool restore
@@ -85,6 +88,7 @@ jobs:
           exec docker run --rm --network host \
             --env PGHOST --env PGPORT --env PGUSER --env PGPASSWORD --env PGDATABASE \
             --volume "${RUNNER_TEMP}:${RUNNER_TEMP}" \
+            --volume "\${GITHUB_WORKSPACE}:\${GITHUB_WORKSPACE}:ro" \\
             postgres:16 ${tool} "\$@"
           EOF
             chmod +x "${postgres_bin}/${tool}"
@@ -95,6 +99,15 @@ jobs:
           command -v pg_restore
           "${postgres_bin}/pg_dump" --version
           "${postgres_bin}/pg_restore" --version
+      - name: Validate read-only PostgreSQL security inspection
+        shell: bash
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: reqviora_ci_postgres
+          PGDATABASE: postgres
+        run: psql --file=tools/database/verify-postgres-security-readonly.sql
       - name: Run xUnit regression and native database tests
         run: dotnet test Reqviora.sln --configuration Release --no-build --no-restore
         env:

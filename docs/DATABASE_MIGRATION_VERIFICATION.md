@@ -4,6 +4,8 @@ Evidence date: 2026-12-05. Database status: **source verified; live Supabase not
 
 No PostgreSQL, SQL Server, or Supabase connection variable was present on the workstation and Docker was unavailable. To avoid reading or changing a shared database, this work did not connect to Supabase, query `__EFMigrationsHistory`, or apply migrations. Applied/pending status is therefore blocked pending an explicitly authorized disposable target.
 
+Added `tools/database/verify-postgres-security-readonly.sql`, a psql verifier that starts a read-only transaction and inspects database identity, role flags, EF migration-history presence/content, RLS flags, effective CRUD grants, policies, constraints and indexes for the protected tables. It does not query application rows or change schema/data. CI runs it against its disposable PostgreSQL service. It has not been executed on this workstation (psql/Docker unavailable); passing CI output is required before claiming the script was run successfully. No live Supabase connection or migration was performed.
+
 ## `20261204130000_HardenRemainingPrivateTables`
 
 The PostgreSQL-only migration loops over exactly these eleven tables:

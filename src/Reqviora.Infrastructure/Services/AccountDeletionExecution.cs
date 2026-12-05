@@ -17,11 +17,14 @@ public sealed record AccountDeletionExecutionResult(AccountDeletionDisposition D
 
 public interface IAccountDeletionExecutor
 {
+    bool IsExecutionAvailable { get; }
     Task<AccountDeletionExecutionResult> ExecuteAsync(Guid requestId, Guid userId, CancellationToken ct);
 }
 
 public sealed class PolicyBlockedAccountDeletionExecutor : IAccountDeletionExecutor
 {
+    public bool IsExecutionAvailable => false;
+
     public Task<AccountDeletionExecutionResult> ExecuteAsync(Guid requestId, Guid userId, CancellationToken ct) =>
         Task.FromResult(AccountDeletionExecutionResult.Blocked("policy_not_approved"));
 }
@@ -34,7 +37,8 @@ public sealed partial class AccountDeletionProcessor(
 {
     public async Task<bool> ProcessOneAsync(CancellationToken ct)
     {
-        if (!configuration.GetValue("Privacy:DeletionExecutionEnabled", false)) return false;
+        if (!configuration.GetValue("Privacy:DeletionExecutionEnabled", false) || !executor.IsExecutionAvailable)
+            return false;
 
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
         var request = await db.PrivacyRequests
@@ -83,9 +87,19 @@ public sealed partial class AccountDeletionProcessor(
                 request.Slot = request.Id;
                 break;
             default:
-                var retryMinutes = Math.Clamp(configuration.GetValue("Privacy:DeletionRetryMinutes", 15), 1, 1440);
-                request.State = PrivacyRequestState.Scheduled;
-                request.ExecuteAfterUnix = checked(request.ChangedUnix + retryMinutes * 60L);
+                var maxAttempts = Math.Clamp(configuration.GetValue("Privacy:DeletionMaxAttempts", 5), 1, 20);
+                if (request.ExecutionAttempts >= maxAttempts)
+                {
+                    request.State = PrivacyRequestState.Failed;
+                    request.Slot = request.Id;
+                    request.LastFailureCode = "retry_exhausted";
+                }
+                else
+                {
+                    var retryMinutes = Math.Clamp(configuration.GetValue("Privacy:DeletionRetryMinutes", 15), 1, 1440);
+                    request.State = PrivacyRequestState.Scheduled;
+                    request.ExecuteAfterUnix = checked(request.ChangedUnix + retryMinutes * 60L);
+                }
                 break;
         }
 

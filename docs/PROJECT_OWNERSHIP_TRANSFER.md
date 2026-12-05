@@ -32,3 +32,7 @@ After owner approval of the business rules, a transfer should:
 - How should account deletion choose a replacement owner when multiple eligible members exist?
 
 Until these decisions are approved and covered by native transaction/concurrency tests, account deletion must remain unable to execute for an owner of shared projects.
+
+## Deletion/ownership execution guard verification
+
+No ownership-transfer endpoint or executor was added. Account-deletion lifecycle tests verify that the production policy-blocked executor cannot lease a request even with the feature flag set, two workers cannot execute one live lease, cancellation racing a worker lease is revision-safe, expired leases recover after restart, and retry attempts terminate at the configured bound. The opt-in native-provider concurrency test is present but skipped without an explicitly configured disposable PostgreSQL/SQL Server endpoint. These checks strengthen the safety boundary; they do not resolve or approve any transfer rule above.
