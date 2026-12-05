@@ -68,3 +68,19 @@ The current `develop` merge commit is `8e374e721f39e40e0e2158e7856f6684ef0814d0`
 The local Release solution suite on this line passed 506 tests, with 20 explicitly skipped native/live checks and 0 failures; offline contract executables passed 236 tests. The skips remain opt-in checks whose prerequisites were not present locally. No production/shared database or real payment was contacted. PR #71's GitHub review list was empty at merge; successful CI does not satisfy independent human review.
 
 Billing scope note: the current API has a disabled PayHere-backed checkout path and **has no distinct DUMMY PAYMENT MODE**. No real payment was accepted. Implementing a dummy checkout safely requires an explicit test-only contract and a decision on whether simulated completion grants any entitlement; do not turn on real billing to fill this gap.
+
+## Exact synchronized Kobiga CI — 2026-12-05
+
+Commit `ee3d82c403f21cfe1a9f85cbe93c0109db7790c1` passed [Backend CI run #304](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/47499099503) after the non-force `Kobiga` fast-forward.
+
+| Execution | Passed | Failed | Skipped | Notes |
+| --- | ---: | ---: | ---: | --- |
+| Primary xUnit solution | 556 | 0 | 8 | 39 Application, 259 Infrastructure, 258 API integration passed; skips were explicit live provider/infrastructure acceptances. |
+| Offline contract executables | 236 | 0 | 0 | Input pipeline 39, Blueprint schema 42, Blueprint contracts 51, Day 03 contracts 51, requirement review 15, review API contracts 38. |
+| Native review-store smoke executables | 31 | 0 | 0 | PostgreSQL 15 and SQL Server 16. |
+| Isolated provider reruns | 3 | 0 | 0 | Synthetic English/Tamil OCR, real isolated STARTTLS plus single-use OTP, and real isolated ClamAV clean/EICAR checks. |
+
+The workflow also passed Debug and Release builds with zero warnings, NuGet vulnerability audit, EF model checks, read-only PostgreSQL security inspection, PostgreSQL and SQL Server backup/restore drills, HTTPS health/auth/CORS acceptance, production Docker build, Compose validation, load-harness safeguards and Gitleaks. These are not represented as additional unit-test counts.
+
+No fresh local suite result is claimed for this synchronization run: the restore stopped when the workstation disk filled. Only run #304 is the exact-head executable authority.
+
