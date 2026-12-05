@@ -107,7 +107,7 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: reqviora_ci_postgres
           PGDATABASE: postgres
-        run: psql --file=tools/database/verify-postgres-security-readonly.sql
+        run: psql --file="${GITHUB_WORKSPACE}/tools/database/verify-postgres-security-readonly.sql"
       - name: Run xUnit regression and native database tests
         run: dotnet test Reqviora.sln --configuration Release --no-build --no-restore
         env:
