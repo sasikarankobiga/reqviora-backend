@@ -60,3 +60,11 @@ Additional checks completed:
 Provider/dependency presence on this workstation: no Gemini/Stitch/voice/OCR/SMTP/Supabase-acceptance/PayHere credentials; no disposable native database variables; Docker, WSL, Tesseract and ClamAV unavailable; Python and Poppler available. Python OCR gateway syntax passed. Actual live-provider, Tamil/English Tesseract, antivirus and native-database results are not claimed.
 
 Native PostgreSQL/SQL Server smoke executables were not run because their required disposable-database variables were absent and the executables perform DDL/writes. Remote CI status is recorded in [BACKEND_FINAL_COMPLETION_REPORT.md](BACKEND_FINAL_COMPLETION_REPORT.md) after GitHub delivery.
+
+## Latest merged-line verification — 2026-12-05
+
+The current `develop` merge commit is `8e374e721f39e40e0e2158e7856f6684ef0814d0`. Its PR #71 head `b08c1cdf96fef0a50a5076da49a6fb57203dafdd` passed GitHub Actions run [#301](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/47491505899), including `build-and-test` and `secret-scan`. The workflow exercised isolated PostgreSQL and SQL Server migration/security checks, backup/restore, HTTPS acceptance, and synthetic OCR/SMTP/ClamAV checks. These results do not represent live Supabase storage, third-party Gemini/Stitch/voice/OCR/SMTP tenants, or a production restore.
+
+The local Release solution suite on this line passed 506 tests, with 20 explicitly skipped native/live checks and 0 failures; offline contract executables passed 236 tests. The skips remain opt-in checks whose prerequisites were not present locally. No production/shared database or real payment was contacted. PR #71's GitHub review list was empty at merge; successful CI does not satisfy independent human review.
+
+Billing scope note: the current API has a disabled PayHere-backed checkout path and **has no distinct DUMMY PAYMENT MODE**. No real payment was accepted. Implementing a dummy checkout safely requires an explicit test-only contract and a decision on whether simulated completion grants any entitlement; do not turn on real billing to fill this gap.
