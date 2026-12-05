@@ -14,6 +14,127 @@ namespace Reqviora.Api.IntegrationTests;
 public sealed partial class AccountSecurityEndpointsTests
 {
     [Fact]
+    public async Task Privacy_export_covers_owned_requirements_documents_privacy_and_security_history()
+    {
+        using var factory = new AccountApiFactory();
+        factory.VerifySeedUser();
+        var (other, _) = factory.AddRegularUserWithRefresh();
+        var ownedProject = new Project
+        {
+            OwnerId = factory.User.Id,
+            Name = "Owned export project",
+            Description = "Owned project description",
+            Industry = "Health",
+            TargetAudience = "Clinicians",
+            ProjectType = "Portal",
+            PrimaryPlatform = "web",
+            TechnologyPreferences = "ASP.NET",
+            Constraints = "Private data",
+            Integrations = "Email"
+        };
+        var foreignProject = new Project
+        {
+            OwnerId = other.Id,
+            Name = "Foreign private project",
+            PrimaryPlatform = "web"
+        };
+        var ownedDocument = new ProjectDocument
+        {
+            ProjectId = ownedProject.Id,
+            FileName = "owned-requirements.pdf",
+            StoragePath = $"projects/{ownedProject.Id:N}/owned.pdf",
+            MediaType = "application/pdf",
+            SizeBytes = 123,
+            ParsingStatus = "parsed"
+        };
+        var foreignDocument = new ProjectDocument
+        {
+            ProjectId = foreignProject.Id,
+            FileName = "foreign-private.pdf",
+            StoragePath = $"projects/{foreignProject.Id:N}/foreign.pdf",
+            MediaType = "application/pdf",
+            SizeBytes = 456,
+            ParsingStatus = "parsed"
+        };
+        var previousDeletion = new PrivacyRequest
+        {
+            UserId = factory.User.Id,
+            Kind = PrivacyRequestKind.Deletion,
+            State = PrivacyRequestState.Cancelled,
+            CreatedUnix = 100,
+            ChangedUnix = 200
+        };
+        previousDeletion.Slot = previousDeletion.Id;
+        var foreignDeletion = new PrivacyRequest
+        {
+            UserId = other.Id,
+            Kind = PrivacyRequestKind.Deletion,
+            State = PrivacyRequestState.Cancelled,
+            CreatedUnix = 100,
+            ChangedUnix = 200
+        };
+        foreignDeletion.Slot = foreignDeletion.Id;
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+            db.AddRange(ownedProject, foreignProject,
+                new Requirement { ProjectId = ownedProject.Id, Title = "Owned requirement", Description = "Export this" },
+                new Requirement { ProjectId = foreignProject.Id, Title = "Foreign requirement", Description = "Never export" },
+                ownedDocument, foreignDocument,
+                new ProjectDocumentSegment
+                {
+                    ProjectDocumentId = ownedDocument.Id, Sequence = 0, Text = "Owned extracted text",
+                    SourceId = "owned-source", Locator = "page:1", PageNumber = 1, StartOffset = 0, EndOffset = 20
+                },
+                new ProjectDocumentSegment
+                {
+                    ProjectDocumentId = foreignDocument.Id, Sequence = 0, Text = "Foreign extracted text",
+                    SourceId = "foreign-source", Locator = "page:1", PageNumber = 1, StartOffset = 0, EndOffset = 22
+                },
+                previousDeletion, foreignDeletion,
+                new AuditEvent
+                {
+                    UserId = factory.User.Id, Method = "PATCH", Path = "/api/users/me/profile",
+                    StatusCode = 200, IpAddress = "127.0.0.1", OccurredAt = DateTimeOffset.UtcNow
+                },
+                new AuditEvent
+                {
+                    UserId = other.Id, Method = "GET", Path = "/api/foreign/private",
+                    StatusCode = 200, IpAddress = "127.0.0.1", OccurredAt = DateTimeOffset.UtcNow
+                });
+            await db.SaveChangesAsync();
+        }
+
+        using var owner = factory.AuthenticatedClient();
+        using var created = await owner.PostAsJsonAsync("/api/privacy/exports",
+            new { currentPassword = "Initial-Password-123!" });
+        created.EnsureSuccessStatusCode();
+        var receipt = (await created.Content.ReadFromJsonAsync<PrivacyReceipt>())!;
+        using var response = await owner.GetAsync($"/api/privacy/exports/{receipt.Id}/download");
+        response.EnsureSuccessStatusCode();
+        using var zip = new ZipArchive(await response.Content.ReadAsStreamAsync());
+        var entries = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in zip.Entries)
+        {
+            using var reader = new StreamReader(entry.Open());
+            entries[entry.Name] = await reader.ReadToEndAsync();
+        }
+
+        Assert.Contains("Owned project description", entries["owned-projects.json"], StringComparison.Ordinal);
+        Assert.Contains("Owned requirement", entries["owned-requirements.json"], StringComparison.Ordinal);
+        Assert.DoesNotContain("Foreign requirement", entries["owned-requirements.json"], StringComparison.Ordinal);
+        Assert.Contains("owned-requirements.pdf", entries["owned-documents.json"], StringComparison.Ordinal);
+        Assert.DoesNotContain("foreign-private.pdf", entries["owned-documents.json"], StringComparison.Ordinal);
+        Assert.Contains("Owned extracted text", entries["owned-document-segments.json"], StringComparison.Ordinal);
+        Assert.DoesNotContain("Foreign extracted text", entries["owned-document-segments.json"], StringComparison.Ordinal);
+        Assert.Contains(previousDeletion.Id.ToString(), entries["privacy-requests.json"], StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(foreignDeletion.Id.ToString(), entries["privacy-requests.json"], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("/api/users/me/profile", entries["security-audit.json"], StringComparison.Ordinal);
+        Assert.DoesNotContain("/api/foreign/private", entries["security-audit.json"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Privacy_export_is_encrypted_owned_audited_and_expired()
     {
         using var factory = new AccountApiFactory();

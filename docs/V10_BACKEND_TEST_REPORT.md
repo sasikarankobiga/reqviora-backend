@@ -1,5 +1,7 @@
 # V10 backend verification report
 
+> Historical CI record. Use [BACKEND_TEST_REPORT.md](BACKEND_TEST_REPORT.md) for current local evidence and the current pull request for authoritative remote CI status.
+
 This is a record of observed CI evidence, not a declaration that all changes are release-ready.
 
 | Commit | GitHub Actions run | Observed result |

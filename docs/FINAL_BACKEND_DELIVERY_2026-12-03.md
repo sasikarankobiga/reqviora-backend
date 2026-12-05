@@ -1,5 +1,7 @@
 # REQVIORA backend delivery record — 2026-12-03
 
+> Historical delivery record. For current-source evidence from 2026-12-05, use [BACKEND_FINAL_COMPLETION_REPORT.md](BACKEND_FINAL_COMPLETION_REPORT.md) and [BACKEND_TEST_REPORT.md](BACKEND_TEST_REPORT.md). Counts and readiness statements below apply only to the named historical commits.
+
 ## Scope completed in this delivery
 
 - Fast-forwarded local `Varmitha` from `1077f06` to the already-integrated `develop` head `3b033dc`. PR #29 had no unique commits, and `Varmitha` had no commits that conflicted with `develop`.
