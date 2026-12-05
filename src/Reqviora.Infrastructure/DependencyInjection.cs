@@ -295,6 +295,8 @@ public static class DependencyInjection
             client.Timeout = TimeSpan.FromSeconds(30);
         });
         services.AddScoped<IAiJobRepository, AiJobRepository>();
+        services.AddScoped<IAccountDeletionExecutor, PolicyBlockedAccountDeletionExecutor>();
+        services.AddScoped<AccountDeletionProcessor>();
         services.AddScoped<Reqviora.Application.Features.Billing.IProjectCheckoutOrders, Reqviora.Infrastructure.Services.ProjectCheckoutOrders>();
         services.AddScoped<Reqviora.Application.Features.Billing.IPaymentNotificationService, Reqviora.Infrastructure.Services.PaymentNotificationService>();
         services.AddScoped<Reqviora.Application.Features.Billing.IProjectBillingAccess, Reqviora.Infrastructure.Services.ProjectBillingAccessService>();
@@ -308,6 +310,7 @@ public static class DependencyInjection
         {
             services.AddHostedService<AiJobWorker>();
             services.AddHostedService<RetentionWorker>();
+            services.AddHostedService<AccountDeletionWorker>();
         }
 
         return services

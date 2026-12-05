@@ -1494,14 +1494,35 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                     b.Property<long>("ChangedUnix")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("CompletedUnix")
+                        .HasColumnType("bigint");
+
                     b.Property<long>("CreatedUnix")
                         .HasColumnType("bigint");
+
+                    b.Property<long?>("ExecuteAfterUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("ExecutionAttempts")
+                        .HasColumnType("integer");
 
                     b.Property<long?>("ExpiresUnix")
                         .HasColumnType("bigint");
 
                     b.Property<int>("Kind")
                         .HasColumnType("integer");
+
+                    b.Property<string>("LastFailureCode")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long?>("LeaseExpiresUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("LeaseOwner")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.Property<byte[]>("Package")
                         .HasColumnType("bytea");
@@ -1522,6 +1543,8 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("State", "ExpiresUnix");
+
+                    b.HasIndex("State", "ExecuteAfterUnix", "LeaseExpiresUnix");
 
                     b.HasIndex("UserId", "Kind", "Slot")
                         .IsUnique();

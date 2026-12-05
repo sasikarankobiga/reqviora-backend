@@ -28,8 +28,9 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
     {
         var requests = await Owned().OrderByDescending(x => x.CreatedUnix).ThenByDescending(x => x.Id)
             .Skip(offset).Take(limit).Select(x => new PrivacyReceipt.Row(x.Id, x.UserId, x.Kind, x.State,
-                x.CreatedUnix, x.ChangedUnix, x.ExpiresUnix, x.Revision)).ToArrayAsync(ct);
-        return Ok(requests.Select(x => PrivacyReceipt.From(x, Now)).ToArray());
+                x.CreatedUnix, x.ChangedUnix, x.ExpiresUnix, x.ExecuteAfterUnix, x.ExecutionAttempts,
+                x.LastFailureCode, x.Revision)).ToArrayAsync(ct);
+        return Ok(requests.Select(x => PrivacyReceipt.From(x, Now, DeletionExecutionEnabled)).ToArray());
     }
 
     [HttpGet("requests/{id:guid}")]
@@ -37,8 +38,9 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
     {
         var row = await Owned().Where(x => x.Id == id)
             .Select(x => new PrivacyReceipt.Row(x.Id, x.UserId, x.Kind, x.State,
-                x.CreatedUnix, x.ChangedUnix, x.ExpiresUnix, x.Revision)).SingleOrDefaultAsync(ct);
-        return row is null ? NotFound() : Ok(PrivacyReceipt.From(row, Now));
+                x.CreatedUnix, x.ChangedUnix, x.ExpiresUnix, x.ExecuteAfterUnix, x.ExecutionAttempts,
+                x.LastFailureCode, x.Revision)).SingleOrDefaultAsync(ct);
+        return row is null ? NotFound() : Ok(PrivacyReceipt.From(row, Now, DeletionExecutionEnabled));
     }
 
     [HttpPost("exports"), EnableRateLimiting("authentication")]
@@ -49,7 +51,7 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
         var now = Now;
         await PrivacyRetention.ExpirePackagesAsync(db, now, ct, actor);
         var current = await FindActiveAsync(actor, PrivacyRequestKind.Export, ct);
-        if (current is not null) return Ok(PrivacyReceipt.From(current, now));
+        if (current is not null) return Ok(PrivacyReceipt.From(current, now, DeletionExecutionEnabled));
         var hours = Math.Clamp(configuration.GetValue("Privacy:ExportLifetimeHours", 24), 1, 168);
         var request = new PrivacyRequest { UserId = actor, Kind = PrivacyRequestKind.Export,
             State = PrivacyRequestState.Ready, CreatedUnix = now, ChangedUnix = now,
@@ -83,7 +85,7 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
         var actor = Actor;
         if (!await ValidPasswordAsync(actor, body.CurrentPassword, ct)) return ReauthenticationRequired();
         var current = await FindActiveAsync(actor, PrivacyRequestKind.Deletion, ct);
-        if (current is not null) return Ok(PrivacyReceipt.From(current, Now));
+        if (current is not null) return Ok(PrivacyReceipt.From(current, Now, DeletionExecutionEnabled));
         var now = Now;
         return await SaveNewAsync(new PrivacyRequest { UserId = actor, Kind = PrivacyRequestKind.Deletion,
             State = PrivacyRequestState.PendingReview, CreatedUnix = now, ChangedUnix = now }, ct);
@@ -97,7 +99,7 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
             x.Kind == PrivacyRequestKind.Deletion, ct);
         if (request is null) return NotFound();
         if (request.Revision != body.ExpectedRevision ||
-            request.State is not (PrivacyRequestState.PendingReview or PrivacyRequestState.ApprovedHold))
+            request.State is not (PrivacyRequestState.PendingReview or PrivacyRequestState.ApprovedHold or PrivacyRequestState.Scheduled))
             return Conflict(new { code = "privacy_request_changed" });
         request.State = PrivacyRequestState.Cancelled;
         request.Slot = request.Id;
@@ -105,7 +107,7 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
         request.Revision = Guid.NewGuid();
         db.AuditEvents.Add(PrivacyReceipt.Audit(actor, id, "cancelled", 200, request.ChangedUnix));
         await db.SaveChangesAsync(ct);
-        return Ok(PrivacyReceipt.From(request, Now));
+        return Ok(PrivacyReceipt.From(request, Now, DeletionExecutionEnabled));
     }
 
     private Guid Actor => ProjectApiAccess.RequireUserId(User);
@@ -119,7 +121,8 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
     private Task<PrivacyReceipt.Row?> FindActiveAsync(Guid actor, PrivacyRequestKind kind, CancellationToken ct) =>
         db.PrivacyRequests.AsNoTracking().Where(x => x.UserId == actor && x.Kind == kind && x.Slot == Guid.Empty)
             .Select(x => new PrivacyReceipt.Row(x.Id, x.UserId, x.Kind, x.State,
-                x.CreatedUnix, x.ChangedUnix, x.ExpiresUnix, x.Revision)).SingleOrDefaultAsync(ct);
+                x.CreatedUnix, x.ChangedUnix, x.ExpiresUnix, x.ExecuteAfterUnix, x.ExecutionAttempts,
+                x.LastFailureCode, x.Revision)).SingleOrDefaultAsync(ct);
 
     private async Task<ActionResult<PrivacyReceipt>> SaveNewAsync(PrivacyRequest request, CancellationToken ct)
     {
@@ -133,9 +136,9 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
             db.Entry(audit).State = EntityState.Detached;
             var existing = await FindActiveAsync(request.UserId, request.Kind, ct);
             if (existing is null) throw;
-            return Ok(PrivacyReceipt.From(existing, Now));
+            return Ok(PrivacyReceipt.From(existing, Now, DeletionExecutionEnabled));
         }
-        return CreatedAtAction(nameof(Get), new { id = request.Id }, PrivacyReceipt.From(request, Now));
+        return CreatedAtAction(nameof(Get), new { id = request.Id }, PrivacyReceipt.From(request, Now, DeletionExecutionEnabled));
     }
 
     private async Task<bool> ValidPasswordAsync(Guid actor, string password, CancellationToken ct)
@@ -146,4 +149,7 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
 
     private ObjectResult ReauthenticationRequired() =>
         Problem(statusCode: 403, title: "Verify your account and re-enter the current password.");
+
+    // The registered production executor is policy-blocked until owner/legal approval.
+    private bool DeletionExecutionEnabled => false;
 }

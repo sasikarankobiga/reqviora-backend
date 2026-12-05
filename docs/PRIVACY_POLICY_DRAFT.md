@@ -43,7 +43,7 @@ Engineering defaults and approval gates are described in [DATA_RETENTION_POLICY.
 
 Authenticated, verified users can request an encrypted personal-data export after re-entering the current password. The package includes account/profile data; owned projects and requirements; membership; owned document metadata and extracted segments; billing records associated with the account; login and user audit history; policy decisions; AI usage; and privacy-request history. It excludes password hashes, refresh/action token values or hashes, MFA secrets, API keys and other users' private content.
 
-Users can request deletion only after password reauthentication and the exact confirmation phrase. Requests are idempotent, reviewable, revision-protected, cancellable, audited, and require a separate administrator with administrator MFA. Approval currently creates a non-destructive hold only. No data is deleted because retention, shared-project transfer and legal-record rules are not yet approved.
+Users can request deletion only after password reauthentication and the exact confirmation phrase. Requests are idempotent, reviewable, revision-protected, cancellable, audited, and require a separate administrator with administrator MFA. Approval schedules a configurable waiting period. Durable leasing, retry, failure and completion states exist, but execution is disabled by default and the production executor is policy-blocked. No data is deleted because retention, shared-project transfer and legal-record rules are not yet approved.
 
 Contact, identity-verification, objection/restriction/correction/portability, appeal, response-time, representative, child-safety and regulator procedures require legal/owner completion.
 

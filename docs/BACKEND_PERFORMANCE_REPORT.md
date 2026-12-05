@@ -3,6 +3,8 @@
 Evidence date: 2026-12-05 (Asia/Colombo)
 Scope: local HTTP smoke/load measurement, not a production capacity certification
 
+The reproducible harness and current 5/10/25/50-user evidence are in [BACKEND_PERFORMANCE_BASELINE.md](BACKEND_PERFORMANCE_BASELINE.md) and [BACKEND_PERFORMANCE_RESULTS.md](BACKEND_PERFORMANCE_RESULTS.md).
+
 ## Test environment
 
 - CPU: 12th Gen Intel Core i3-12100, 4 cores / 8 logical processors
