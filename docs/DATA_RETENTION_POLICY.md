@@ -11,7 +11,7 @@ Status: **engineering draft; owner and legal approval required**. Destructive ac
 | Refresh sessions | Access 15 minutes and refresh 7 days by default; refresh range 1–90 days | Confirm security policy | Rotation, logout, admin status/role change and expiry/revocation |
 | Login history | Stored; current engineering docs contemplate up to 365 days | Approve exact duration and legal basis | No automatic deletion unless approved implementation is added |
 | General API audit | `Security:AuditRetentionDays` default 2,555 days is historical configuration | Approve categories and duration | Cleanup runs only with `Retention:EnableSecurityAuditCleanup=true` and approved 30–36,500 day value; privacy audit paths are preserved |
-| Profile/account | Indefinite while account exists | Define post-closure identity/security/legal retention | Destructive account executor disabled |
+| Profile/account | Indefinite while account exists | Define post-closure identity/security/legal retention | Durable deletion scheduling exists; destructive executor remains policy-blocked and disabled by default |
 | Projects, membership, drafts, requirements, approvals, revisions | Indefinite | Define owner deletion, shared-project transfer and collaborator notice | Destructive account executor disabled |
 | Uploaded documents/images/audio and parsed content | `Storage:RetentionDays` default 365 is configuration, not a general deletion worker | Approve object/database retention and legal hold | Authorized user deletion exists; orphan review requires quarantine/explicit action; no broad auto-delete |
 | AI prompts/results/jobs/usage | Indefinite except workflow-specific cleanup | Define content and usage retention per provider/purpose | No approved general deletion |
@@ -27,8 +27,9 @@ Current workflow:
 1. Verified, enabled user re-enters the password and supplies `DELETE MY ACCOUNT`.
 2. One active deletion slot prevents duplicates.
 3. A different administrator authenticated under the administrator-MFA policy may approve the request.
-4. Approval moves the request to `approved_hold`; the user may cancel using the current revision.
-5. `ExecutionEnabled` remains false. No worker deletes, anonymizes or transfers data.
+4. Approval schedules the request after `Privacy:DeletionWaitingDays` (default 30; bounded 1–90); the user may cancel using the current revision until a worker leases execution.
+5. Durable execution records attempts, leases, retry scheduling, completion/failure, sanitized failure codes and audit transitions.
+6. `Privacy:DeletionExecutionEnabled` defaults to false, and the registered production executor is policy-blocked. Enabling the flag alone cannot delete, anonymize or transfer data.
 
 Required owner/legal decisions before an executor can be designed:
 
@@ -43,4 +44,4 @@ Required owner/legal decisions before an executor can be designed:
 - retry/idempotency checkpoints, partial-failure recovery and completion evidence;
 - final status visibility and support appeal process.
 
-After approval, implement with a disabled-by-default feature flag, an explicit scheduled timestamp, a durable idempotent job, table/object/provider checkpoints, immutable audit evidence and tests against disposable data. Do not enable against the existing Supabase database until staging backup/restore and shared-data cases pass.
+The orchestration foundation is implemented, but the destructive executor must not be implemented or enabled until every rule above is approved. That later executor requires per-table/object/provider idempotency checkpoints, legal-hold decisions, ownership-transfer enforcement, immutable completion evidence, notification/outbox handling, and disposable-environment recovery tests. Do not enable against the existing Supabase database until staging backup/restore and shared-data cases pass.
