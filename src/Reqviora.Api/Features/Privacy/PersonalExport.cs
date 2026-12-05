@@ -25,9 +25,34 @@ public sealed class PersonalExport(ReqvioraDbContext db, IDataProtectionProvider
                 .Select(x => new { x.Id, x.ReferenceId, x.Email, x.DisplayName, x.EmailVerified, x.CreatedAt })
                 .SingleAsync(ct), ct);
             await AddRowsAsync(zip, "owned-projects", db.Projects.AsNoTracking().Where(x => x.OwnerId == actor)
-                .OrderBy(x => x.Id).Select(x => new { x.Id, x.ReferenceId, x.Name, x.CreatedAt }), ct);
+                .OrderBy(x => x.Id).Select(x => new
+                {
+                    x.Id, x.ReferenceId, x.Name, x.Description, x.Industry, x.TargetAudience, x.ProjectType,
+                    x.PrimaryPlatform, x.TechnologyPreferences, x.Constraints, x.Integrations, x.WorkspaceId, x.CreatedAt
+                }), ct);
             await AddRowsAsync(zip, "memberships", db.ProjectMembers.AsNoTracking().Where(x => x.UserId == actor)
                 .OrderBy(x => x.Id).Select(x => new { x.ProjectId, x.Role, x.JoinedAtUtc }), ct);
+            await AddRowsAsync(zip, "owned-requirements", db.Requirements.AsNoTracking()
+                .Where(x => db.Projects.Any(project => project.Id == x.ProjectId && project.OwnerId == actor))
+                .OrderBy(x => x.Id).Select(x => new
+                {
+                    x.Id, x.ReferenceId, x.ProjectId, x.Title, x.Description, x.CreatedAt, x.LastModifiedAt
+                }), ct);
+            await AddRowsAsync(zip, "owned-documents", db.ProjectDocuments.AsNoTracking()
+                .Where(x => db.Projects.Any(project => project.Id == x.ProjectId && project.OwnerId == actor))
+                .OrderBy(x => x.Id).Select(x => new
+                {
+                    x.Id, x.ReferenceId, x.ProjectId, x.FileName, x.MediaType, x.SizeBytes, x.Sha256,
+                    x.ParsingStatus, x.ParseErrorCode, x.ParsingWarningsJson, x.ParsedAt, x.CreatedAt
+                }), ct);
+            await AddRowsAsync(zip, "owned-document-segments", db.ProjectDocumentSegments.AsNoTracking()
+                .Where(x => db.ProjectDocuments.Any(document => document.Id == x.ProjectDocumentId &&
+                    db.Projects.Any(project => project.Id == document.ProjectId && project.OwnerId == actor)))
+                .OrderBy(x => x.Id).Select(x => new
+                {
+                    x.Id, x.ProjectDocumentId, x.Sequence, x.Text, x.SourceId, x.Locator,
+                    x.PageNumber, x.StartOffset, x.EndOffset
+                }), ct);
             await AddRowsAsync(zip, "billing-orders", db.PaymentOrders.AsNoTracking().Where(x => x.RequestedBy == actor)
                 .OrderBy(x => x.Id).Select(x => new { x.Id, x.ReferenceId, x.ProjectId, x.AmountMinor,
                     x.Currency, x.Status, x.CreatedAt }), ct);
@@ -36,6 +61,11 @@ public sealed class PersonalExport(ReqvioraDbContext db, IDataProtectionProvider
                     Status = x.Status, x.CreatedAt }), ct);
             await AddRowsAsync(zip, "login-history", db.LoginAudits.AsNoTracking().Where(x => x.UserId == actor)
                 .OrderBy(x => x.Id).Select(x => new { x.Succeeded, x.OtpRequired, x.OccurredAt }), ct);
+            await AddRowsAsync(zip, "security-audit", db.AuditEvents.AsNoTracking().Where(x => x.UserId == actor)
+                .OrderBy(x => x.Id).Select(x => new
+                {
+                    x.Id, x.Method, x.Path, x.StatusCode, x.IpAddress, x.OccurredAt
+                }), ct);
             await AddRowsAsync(zip, "policy-decisions", db.AccountActionTokens.AsNoTracking().Where(x => x.UserId == actor &&
                 x.ConsumedAt != null && (x.Purpose == AccountActionPurpose.PolicyAcceptance ||
                     x.Purpose == AccountActionPurpose.ConsentWithdrawal))
@@ -44,6 +74,18 @@ public sealed class PersonalExport(ReqvioraDbContext db, IDataProtectionProvider
             await AddRowsAsync(zip, "ai-usage", db.AiUsageAttempts.AsNoTracking().Where(x => x.UserId == actor)
                 .OrderBy(x => x.Id).Select(x => new { x.Id, x.ProjectId, x.RequestId, x.Provider, x.Operation,
                     x.Outcome, x.StartedUnix, x.FinishedUnix, x.InputTokens, x.OutputTokens, x.TotalTokens }), ct);
+            var previousPrivacyRequests = await db.PrivacyRequests.AsNoTracking()
+                .Where(x => x.UserId == actor && x.Id != request.Id).OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id, x.Kind, x.State, x.CreatedUnix, x.ChangedUnix, x.ExpiresUnix, x.Revision
+                }).Take(MaxRows + 1).ToArrayAsync(ct);
+            if (previousPrivacyRequests.Length >= MaxRows) throw new PrivacyExportSizeException();
+            await AddAsync(zip, "privacy-requests", previousPrivacyRequests.Append(new
+            {
+                request.Id, request.Kind, request.State, request.CreatedUnix, request.ChangedUnix,
+                request.ExpiresUnix, request.Revision
+            }).ToArray(), ct);
         }
         if (package.Length > MaxBytes) throw new PrivacyExportSizeException();
         return Protector(request).Protect(package.ToArray());
