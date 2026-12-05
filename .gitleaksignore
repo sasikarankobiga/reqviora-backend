@@ -12,3 +12,6 @@ f4c7ea86bb4ac3f3bc67f61020a546b1095940aa:tests/Reqviora.Api.IntegrationTests/Req
 
 # generic-api-key; JWT unit-test signing fixture; removed from current test source.
 f08613dd7c8a09dc5af4dc1d929e6d09161b9d1a:tests/Reqviora.Application.Tests/Authentication/JwtTokenServiceTests.cs:generic-api-key:15
+
+# generic-api-key; privacy-policy prose label, not a credential; wording corrected in the next commit.
+d4367117cd30440c95dd994b7cb7907235c2eeed:docs/PRIVACY_POLICY_DRAFT.md:generic-api-key:12
