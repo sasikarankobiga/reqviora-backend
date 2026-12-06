@@ -1,6 +1,16 @@
-# Remaining live provider acceptance — 2026-12-04
+# Remaining live provider acceptance — updated 2026-12-06
+
+## Historical failure — 2026-12-04
 
 Backend develop 0e0f622 passed full post-merge CI (47276063968). Live AI run 47276379508 passed Gemini and Stitch generation/retrieval; Stitch HTML download failed HTTP 401. The failure is an authorization response, not evidence that the screen does not exist. Do not forward the Stitch key to asset hosts, bypass a login or claim import success. A provider-supported authorized asset mechanism is required. SDK issue https://github.com/google-labs-code/stitch-skills/issues/94 describes a related reported download problem; it does not prove the exact cause.
+
+## Current live AI evidence — 2026-12-06
+
+The later authorized [live provider workflow 47615158253](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/47615158253) completed both Gemini_returns_structured_output and Stitch_generates_retrieves_and_imports_screen successfully. Credential probes and PayHere readback were skipped. The earlier HTTP 401 is historical failure evidence, not the current outcome of that live adapter check.
+
+The successful Stitch check covers generation, retrieval and editable HTML import at the backend adapter level. It does not certify authenticated browser editing, persistence, usage accounting, final export or production deployment. Do not send MCP credentials to artifact hosts or bypass authorized retrieval. Reverify the exact release candidate and approved provider configuration before sign-off.
+
+Hosted OCR, English/Tamil transcription, SMTP and Supabase remain separate acceptance gates. Use only the protected authorized environment below; do not enable new providers or expose secrets merely to obtain passing tests.
 
 ## New independently selected acceptance tests
 
@@ -21,7 +31,7 @@ PayHere sandbox requires authorized merchant/API credentials and public HTTPS ca
 ## OCR reliability follow-up
 The HTTP OCR adapter now bounds the complete provider response to 2,000,000 decoded characters before JSON parsing, rejects duplicate JSON properties and excessive nesting, and applies the configured timeout through response-body reading. Malformed provider JSON is reported without retaining provider details. An ambiguous timeout is not automatically replayed, while explicit existing transient-status retry behavior is preserved. These changes do not establish live OCR provider acceptance.
 
-## Stitch SDK source review
+## Historical Stitch SDK source review
 Google's official SDK implementation [content-handler.ts](https://github.com/google-labs-code/stitch-sdk/blob/main/packages/sdk/src/content-handler.ts) fetches the signed artifact URL directly, without adding API-key or OAuth credentials, and recommends re-fetching the screen for a fresh signed URL on failure. REQVIORA already retrieves the screen immediately before import. The SDK [auth.ts](https://github.com/google-labs-code/stitch-sdk/blob/main/packages/sdk/src/auth.ts) supports API-key or OAuth authentication for Google API clients, not a documented authorization solution for an artifact URL returning HTTP 401. A supported signed URL or provider-authorized artifact access is required; do not send secrets to the asset host or bypass login.
 
 ## Sensitive provider HTTP transport
