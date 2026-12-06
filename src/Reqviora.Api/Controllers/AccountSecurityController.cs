@@ -130,11 +130,20 @@ public sealed class AccountSecurityController(
         if (action is null)
             return Problem(title: "The password-reset token is invalid or expired.", statusCode: StatusCodes.Status400BadRequest);
 
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var consumedAt = clock.GetUtcNow();
+        var claimed = await db.AccountActionTokens
+            .Where(token => token.Id == action.Id && token.ConsumedAt == null)
+            .ExecuteUpdateAsync(update => update.SetProperty(token => token.ConsumedAt, consumedAt), cancellationToken);
+        if (claimed != 1 || action.ExpiresAt <= clock.GetUtcNow())
+            return Problem(title: "The password-reset token is invalid or expired.", statusCode: StatusCodes.Status400BadRequest);
+
+        await db.Entry(action.User).ReloadAsync(cancellationToken);
         action.User.PasswordHash = passwordHasher.HashPassword(action.User, request.NewPassword);
         action.User.SessionVersion = checked(action.User.SessionVersion + 1);
-        action.ConsumedAt = clock.GetUtcNow();
         await RevokeSessionsAsync(action.UserId, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return NoContent();
     }
 
