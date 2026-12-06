@@ -80,7 +80,7 @@ public sealed class ProjectPaymentHistoryService(
                     project.OwnerId == actorId));
     }
 
-    private static PaymentHistoryItem Map(
+    internal static PaymentHistoryItem Map(
         ProjectPaymentOrder order)
     {
         return new PaymentHistoryItem(
@@ -92,6 +92,7 @@ public sealed class ProjectPaymentHistoryService(
             order.Status.ToString().ToLowerInvariant(),
             order.CreatedAt,
             order.UpdatedAt,
-            order.IsSettled);
+            order.IsSettled,
+            order.IsSimulated);
     }
 }

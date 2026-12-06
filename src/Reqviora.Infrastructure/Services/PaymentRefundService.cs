@@ -38,7 +38,7 @@ public sealed class PaymentRefundService(
         if (existing is not null)
             return new("already_requested", Map(existing));
 
-        if (!order.IsSettled)
+        if (!order.IsSettled || order.IsSimulated)
             return new("not_eligible");
 
         var item = PaymentRefundRequest.Create(

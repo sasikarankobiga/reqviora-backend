@@ -13,6 +13,7 @@ public enum ProjectPaymentStatus
 
 public sealed class ProjectPaymentOrder : BaseEntity, IBusinessReference
 {
+    public const string SimulatedPaymentPrefix = "REQVIORA-SIM-";
     public string? ReferenceId { get; private set; }
     private ProjectPaymentOrder()
     {
@@ -38,6 +39,19 @@ public sealed class ProjectPaymentOrder : BaseEntity, IBusinessReference
 
     public bool IsSettled =>
         Status == ProjectPaymentStatus.Succeeded;
+
+    public bool IsSimulated =>
+        GatewayPaymentId?.StartsWith(SimulatedPaymentPrefix, StringComparison.Ordinal) == true;
+
+    public static ProjectPaymentOrder CreateSimulated(Guid id, Guid projectId, Guid payerId,
+        decimal amount, ProjectPaymentStatus status, DateTimeOffset now)
+    {
+        var order = Create(projectId, payerId, amount, "USD", now);
+        order.Id = id;
+        order.Status = status;
+        order.GatewayPaymentId = SimulatedPaymentPrefix + id.ToString("N");
+        return order;
+    }
 
     public static ProjectPaymentOrder Create(
         Guid projectId,

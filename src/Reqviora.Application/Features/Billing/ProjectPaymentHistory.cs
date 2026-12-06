@@ -9,7 +9,8 @@ public sealed record PaymentHistoryItem(
     string Status,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    bool ReceiptAvailable);
+    bool ReceiptAvailable,
+    bool Simulated = false);
 
 public sealed record ProjectPaymentHistoryPage(
     int Page,

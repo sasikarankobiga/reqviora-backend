@@ -150,6 +150,7 @@ public sealed class AdminBillingService(
             order.Currency,
             order.Status.ToString().ToLowerInvariant(),
             order.CreatedAt,
-            order.UpdatedAt);
+            order.UpdatedAt,
+            order.IsSimulated);
     }
 }
