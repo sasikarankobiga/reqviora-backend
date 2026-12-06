@@ -13,6 +13,8 @@ using System.Security.Claims;
 var builder = WebApplication.CreateBuilder(args);
 
 ProductionConfigurationValidator.Validate(builder.Configuration, builder.Environment);
+SimulatedBillingConfiguration.Validate(builder.Configuration, builder.Environment);
+builder.Services.AddScoped<Reqviora.Infrastructure.Services.SimulatedBillingService>();
 
 builder.Services.AddControllers(options =>
     options.Filters.Add<Reqviora.Api.Features.Billing.ProjectQuotaGateFilter>());

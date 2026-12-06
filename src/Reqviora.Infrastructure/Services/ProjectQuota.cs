@@ -20,7 +20,7 @@ public static class ProjectQuota
     }
 
     public static async Task<Access?> ReadAccessAsync(ReqvioraDbContext db, Guid projectId,
-        Guid actorId, CancellationToken ct)
+        Guid actorId, CancellationToken ct, bool includeSimulated = false)
     {
         var ownerId = await db.Projects.AsNoTracking()
             .Where(p => p.Id == projectId && (p.OwnerId == actorId ||
@@ -37,7 +37,10 @@ public static class ProjectQuota
         if (number == 0) return null;
 
         var paid = await db.ProjectEntitlements.AsNoTracking()
-            .AnyAsync(e => e.ProjectId == projectId && e.Status == "Active", ct);
+            .AnyAsync(e => e.ProjectId == projectId && e.Status == "Active", ct) ||
+            includeSimulated && await db.ProjectPaymentOrders.AsNoTracking().AnyAsync(o => o.ProjectId == projectId &&
+                o.Status == ProjectPaymentStatus.Succeeded && o.GatewayPaymentId != null &&
+                o.GatewayPaymentId.StartsWith(ProjectPaymentOrder.SimulatedPaymentPrefix), ct);
         var pending = !paid && await db.PaymentOrders.AsNoTracking()
             .AnyAsync(o => o.ProjectId == projectId &&
                 (o.Status == PaymentStatuses.Pending || o.Status == PaymentStatuses.Processing), ct);

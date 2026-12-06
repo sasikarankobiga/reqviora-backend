@@ -21,7 +21,8 @@ public sealed class ProjectQuotaController(ReqvioraDbContext db, IConfiguration 
     [HttpGet("api/projects/{projectId:guid}/billing/access")]
     public async Task<IActionResult> Access(Guid projectId, CancellationToken ct)
     {
-        var access = await ProjectQuota.ReadAccessAsync(db, projectId, ProjectApiAccess.RequireUserId(User), ct);
+        var access = await ProjectQuota.ReadAccessAsync(db, projectId, ProjectApiAccess.RequireUserId(User), ct,
+            includeSimulated: configuration.GetValue<bool>("Billing:SimulatedCheckoutEnabled"));
         if (access is null) return NotFound();
         var enabled = configuration.GetValue("Billing:TwoFreeProjectsEnabled", false);
         return Ok(new { access.ProjectId, access.ProjectNumber, access.Free, access.Paid, access.Pending,

@@ -1,7 +1,7 @@
 namespace Reqviora.Application.Features.Billing;
 
 public sealed record BillingPricingResponse(long AmountMinor, string Currency, string DisplayAmount,
-    bool GatewayEnabled, bool ProjectOverride);
+    bool GatewayEnabled, bool ProjectOverride, bool SimulatedCheckoutEnabled = false);
 
 public sealed record BillingCheckoutContact(string FirstName, string LastName, string Email, string Phone,
     string Address, string City, string Country);

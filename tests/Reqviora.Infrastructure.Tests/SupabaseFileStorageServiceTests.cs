@@ -20,7 +20,7 @@ public sealed class SupabaseFileStorageServiceTests
         await service.DeleteAsync(path);
 
         Assert.EndsWith(".txt", path, StringComparison.Ordinal);
-        Assert.Equal("https://project.supabase.co/storage/v1/object/sign/private-documents/file.txt?token=test", signed!.ToString());
+        Assert.Equal($"https://project.supabase.co/storage/v1/object/sign/private-documents/{path}?token=test", signed!.ToString());
         Assert.Equal(3, handler.Requests.Count);
         Assert.All(handler.Requests, request =>
         {
@@ -65,6 +65,20 @@ public sealed class SupabaseFileStorageServiceTests
         Assert.Empty(handler.Requests);
     }
 
+    [Theory]
+    [InlineData("/object/sign/private-documents/other.txt?token=test")]
+    [InlineData("/object/sign/public-documents/file.txt?token=test")]
+    [InlineData("/object/sign/private-documents/file.txt")]
+    [InlineData("/object/sign/private-documents/file.txt?token=")]
+    [InlineData("/object/sign/private-documents/file.txt?token=test#fragment")]
+    [InlineData("https://other.example/file.txt?token=test")]
+    public async Task Invalid_signed_urls_are_rejected(string signedUrl)
+    {
+        var handler = new RecordingHandler { SignedUrl = signedUrl };
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            Service(handler).CreateSignedReadUrlAsync("file.txt", TimeSpan.FromMinutes(5)));
+    }
+
     private static SupabaseFileStorageService Service(HttpMessageHandler handler) => new(
         new HttpClient(handler) { BaseAddress = new Uri("https://project.supabase.co/") },
         Options.Create(new StorageOptions
@@ -88,6 +102,7 @@ public sealed class SupabaseFileStorageServiceTests
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public List<Captured> Requests { get; } = [];
+        public string? SignedUrl { get; init; }
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -101,7 +116,10 @@ public sealed class SupabaseFileStorageServiceTests
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(
-                        "{\"signedURL\":\"/object/sign/private-documents/file.txt?token=test\"}",
+                        System.Text.Json.JsonSerializer.Serialize(new
+                        {
+                            signedURL = SignedUrl ?? request.RequestUri.AbsolutePath + "?token=test"
+                        }),
                         Encoding.UTF8, "application/json")
                 });
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));

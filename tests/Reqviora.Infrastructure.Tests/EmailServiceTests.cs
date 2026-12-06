@@ -76,6 +76,20 @@ public sealed class EmailServiceTests
         Assert.Equal(0, transport.Attempts);
     }
 
+    [Theory]
+    [InlineData("not-an-address", "Verify")]
+    [InlineData("Person <person@example.test>", "Verify")]
+    [InlineData("person@example.test", "Verify\r\nBcc: other@example.test")]
+    public async Task Invalid_recipient_or_subject_is_rejected_before_transport(string recipient, string subject)
+    {
+        var transport = new ScriptedTransport(_ => Task.CompletedTask);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Service(transport, attempts: 3).SendAsync(recipient, subject, "body"));
+
+        Assert.Equal(0, transport.Attempts);
+    }
+
     private static EmailService Service(
         IEmailTransport transport,
         int attempts,

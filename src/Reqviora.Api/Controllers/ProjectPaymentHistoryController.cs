@@ -91,7 +91,7 @@ public sealed class ProjectPaymentHistoryController(
 
         return Ok(new
         {
-            documentType = "sandbox-payment-confirmation",
+            documentType = result.Simulated ? "simulated-payment-confirmation" : "sandbox-payment-confirmation",
             sandbox = true,
             officialTaxInvoice = false,
             receiptReference = result.OrderReference,
@@ -102,7 +102,7 @@ public sealed class ProjectPaymentHistoryController(
             result.Status,
             result.CreatedAt,
             result.UpdatedAt,
-            provider = "PayHere"
+            provider = result.Simulated ? "Simulation" : "PayHere"
         });
     }
 

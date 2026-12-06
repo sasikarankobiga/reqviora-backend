@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Reqviora.Application.Features.Billing;
+using Reqviora.Domain.Entities;
 using Reqviora.Infrastructure.Persistence;
 
 namespace Reqviora.Infrastructure.Services;
@@ -19,6 +20,10 @@ public sealed class PaymentNotificationService(
 
         if (order is null)
             return ProjectPaymentNotificationResult.OrderNotFound;
+
+        if (order.IsSimulated ||
+            notification.GatewayPaymentId.StartsWith(ProjectPaymentOrder.SimulatedPaymentPrefix, StringComparison.Ordinal))
+            return ProjectPaymentNotificationResult.PaymentMismatch;
 
         if (order.Amount != notification.Amount ||
             order.Currency != notification.Currency)

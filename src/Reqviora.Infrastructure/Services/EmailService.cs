@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using Microsoft.Extensions.Options;
 using Reqviora.Application.Common.Interfaces;
 
@@ -14,7 +15,11 @@ public sealed class EmailService(
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(to) || to.Length > 320 ||
+            !MailAddress.TryCreate(to, out var address) ||
+            !string.Equals(address.Address, to, StringComparison.OrdinalIgnoreCase) ||
+            to.Any(char.IsControl) ||
             string.IsNullOrWhiteSpace(subject) || subject.Length > 300 ||
+            subject.Any(char.IsControl) ||
             string.IsNullOrWhiteSpace(body) || body.Length > 100_000)
             throw new ArgumentException("Invalid email envelope.");
 
@@ -42,7 +47,7 @@ public sealed class EmailService(
             if (attempt < attempts)
             {
                 var delay = Math.Min(5000,
-                    Math.Max(0, value.BaseRetryMilliseconds) * (1 << (attempt - 1)));
+                    Math.Clamp(value.BaseRetryMilliseconds, 0, 5000) * (1 << (attempt - 1)));
                 await Task.Delay(delay, cancellationToken);
             }
         }

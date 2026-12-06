@@ -24,7 +24,7 @@ public sealed class ProjectQuotaGateFilter(ReqvioraDbContext db,
         }
 
         var controller = action.ControllerName;
-        if (controller is "Billing" or "ProjectQuota" or "ProjectRefund" or "ProjectPaymentHistory"
+        if (controller is "Billing" or "SimulatedBilling" or "ProjectQuota" or "ProjectRefund" or "ProjectPaymentHistory"
             or "ProjectMembers" or "ProjectInvitations" or "ProjectMcpGrants")
         {
             await next();
@@ -62,7 +62,8 @@ public sealed class ProjectQuotaGateFilter(ReqvioraDbContext db,
 
         var actorId = ProjectApiAccess.RequireUserId(context.HttpContext.User);
         var access = await ProjectQuota.ReadAccessAsync(db, projectId, actorId,
-            context.HttpContext.RequestAborted);
+            context.HttpContext.RequestAborted,
+            includeSimulated: configuration.GetValue<bool>("Billing:SimulatedCheckoutEnabled"));
         if (access is null)
         {
             context.Result = new NotFoundResult();

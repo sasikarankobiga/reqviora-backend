@@ -21,7 +21,8 @@ public sealed class BillingService(ReqvioraDbContext db, IOptions<BillingOptions
         if (projectId.HasValue) await RequireReadAsync(projectId.Value, userId, ct);
         var price = projectId.HasValue ? await ActivePriceAsync(projectId.Value, ct) : null;
         var amount = price?.AmountMinor ?? Settings.DefaultProjectPriceUsdMinor;
-        return new(amount, "USD", Money(amount), GatewayConfigured() && amount > 0, price is not null);
+        return new(amount, "USD", Money(amount), GatewayConfigured() && amount > 0, price is not null,
+            Settings.SimulatedCheckoutEnabled && !Settings.Enabled && amount > 0);
     }
 
     public async Task<BillingCheckoutResponse> CreateCheckoutAsync(Guid projectId, Guid userId,

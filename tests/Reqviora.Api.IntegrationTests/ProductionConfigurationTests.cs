@@ -8,6 +8,26 @@ namespace Reqviora.Api.IntegrationTests;
 
 public sealed class ProductionConfigurationTests
 {
+    [Theory]
+    [InlineData("Production", "reqviora_isolated_demo", false, false)]
+    [InlineData("Development", "reqviora_demo", false, false)]
+    [InlineData("Development", "reqviora_isolated_demo", true, false)]
+    [InlineData("Development", "reqviora_isolated_demo", false, true)]
+    public void Simulated_checkout_rejects_unisolated_configuration(string environment, string database,
+        bool payHere, bool callbacks)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Billing:SimulatedCheckoutEnabled"] = "true",
+            ["Billing:Enabled"] = payHere.ToString(),
+            ["Billing:PayHere:NotificationsEnabled"] = callbacks.ToString(),
+            ["ConnectionStrings:ReqvioraDatabase"] = $"Host=127.0.0.1;Database={database}",
+            ["AccountLinks:BaseUrl"] = "http://127.0.0.1:3011"
+        }).Build();
+        Assert.Throws<InvalidOperationException>(() =>
+            SimulatedBillingConfiguration.Validate(configuration, new EnvironmentStub(environment)));
+    }
+
     [Fact]
     public void Complete_secret_backed_production_configuration_is_accepted()
     {

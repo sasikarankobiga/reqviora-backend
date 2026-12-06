@@ -9,7 +9,8 @@ public sealed record AdminPaymentItem(
     string Currency,
     string Status,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    bool Simulated = false);
 
 public sealed record AdminPaymentPage(
     int Page,
