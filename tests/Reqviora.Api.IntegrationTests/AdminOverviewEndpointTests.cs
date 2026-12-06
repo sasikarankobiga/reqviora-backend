@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Reqviora.Api.Controllers;
 using Reqviora.Application.Common.Interfaces;
 using Reqviora.Domain.Entities;
@@ -276,6 +277,8 @@ public sealed class AdminOverviewEndpointTests
 
             builder.ConfigureTestServices(services =>
             {
+                // Endpoint tests share one in-memory connection with schema setup.
+                services.RemoveAll<IHostedService>();
                 services.RemoveAll<
                     DbContextOptions<ReqvioraDbContext>>();
 
