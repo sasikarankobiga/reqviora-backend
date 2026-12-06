@@ -32,6 +32,8 @@ CI runs `.github/scripts/postgres-backup-restore-drill.sh`: it creates a custom-
 
 Mount `Storage__RootPath` on private durable storage. Public web serving must not expose this directory. Production must set `Storage__RequireAntivirus=true` and connect the ClamAV daemon. Uploads are size-limited, receive random storage names, and are scanned before persistence. Approved exports are verified with their manifest and SHA-256 before being recorded and copied into private artifact storage.
 
+Configure the storage root with ordinary directories along the full path. Local storage rejects symbolic links and Windows reparse points during upload, read, delete and inventory. Use filesystem ownership and permissions to prevent other operating-system users or services from replacing storage directories while the application is using them.
+
 For Supabase Storage, set `Storage__Provider=Supabase`, an HTTPS `Storage__SupabaseUrl`, the pre-created private bucket name, and a secret-backed service key. The application never creates or changes buckets. Keep `Storage__SignedUrlSeconds` between 30 and 900 seconds. The service key is backend-only; clients receive only project-authorized, short-lived download URLs.
 
 ## Containers

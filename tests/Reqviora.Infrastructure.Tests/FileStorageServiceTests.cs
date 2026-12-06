@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -107,10 +109,90 @@ public sealed class FileStorageServiceTests : IDisposable
         Assert.Null(await service.CreateSignedReadUrlAsync(path, TimeSpan.FromMinutes(5)));
     }
 
-    private FileStorageService Service(IFileThreatScanner scanner, bool requireAntivirus) => new(
+    [Fact]
+    public async Task Inventory_finds_uploads_when_the_current_culture_uses_dots_in_dates()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+            var service = Service(new StubScanner(FileThreatScanStatus.Clean), true);
+            using var upload = new MemoryStream([1, 2, 3]);
+            var day = DateOnly.FromDateTime(DateTime.UtcNow);
+            var path = await service.SaveAsync(upload, "requirements.txt");
+            var inventory = await service.ListAsync(day, default);
+            if (day != DateOnly.FromDateTime(DateTime.UtcNow) && inventory.Objects.Length == 0)
+                inventory = await service.ListAsync(day.AddDays(1), default);
+            Assert.Equal(path, Assert.Single(inventory.Objects).Key);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Theory]
+    [InlineData("read")]
+    [InlineData("delete")]
+    [InlineData("upload")]
+    [InlineData("signed URL")]
+    public async Task Private_file_operations_reject_linked_directories(string operation)
+    {
+        var storage = Directory.CreateDirectory(Path.Combine(_root, "private")).FullName;
+        var outside = Directory.CreateDirectory(Path.Combine(_root, "fixture")).FullName;
+        var now = DateTime.UtcNow;
+        var year = now.ToString("yyyy", CultureInfo.InvariantCulture);
+        var file = Path.Combine(outside, "sentinel.txt");
+        await File.WriteAllTextAsync(file, "disposable fixture");
+        var link = Path.Combine(storage, year);
+        CreateDirectoryLink(link, outside);
+        try
+        {
+            var service = Service(new StubScanner(FileThreatScanStatus.Clean), true, storage);
+            await using var upload = new MemoryStream([1, 2, 3]);
+            var path = $"{year}/sentinel.txt";
+            Func<Task> action = operation switch
+            {
+                "read" => async () => { await using var result = await service.OpenReadAsync(path); },
+                "delete" => () => service.DeleteAsync(path),
+                "upload" => () => service.SaveAsync(upload, "requirements.txt"),
+                "signed URL" => () => service.CreateSignedReadUrlAsync(path, TimeSpan.FromMinutes(1)),
+                _ => throw new ArgumentException("Unknown fixture operation.", nameof(operation))
+            };
+            await Assert.ThrowsAsync<InvalidDataException>(action);
+            Assert.Equal("disposable fixture", await File.ReadAllTextAsync(file));
+            Assert.Single(Directory.EnumerateFileSystemEntries(outside));
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
+    private static void CreateDirectoryLink(string link, string target)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return;
+        }
+
+        // Junctions exercise the same reparse-point guard without requiring administrator privileges.
+        var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command",
+            "New-Item -ItemType Junction -Path $env:REQVIORA_TEST_LINK -Target $env:REQVIORA_TEST_TARGET -ErrorAction Stop | Out-Null" })
+            start.ArgumentList.Add(argument);
+        start.Environment["REQVIORA_TEST_LINK"] = link;
+        start.Environment["REQVIORA_TEST_TARGET"] = target;
+        using var process = Process.Start(start)!;
+        Assert.True(process.WaitForExit(10_000));
+        Assert.Equal(0, process.ExitCode);
+    }
+
+    private FileStorageService Service(IFileThreatScanner scanner, bool requireAntivirus, string? root = null) => new(
         Options.Create(new StorageOptions
         {
-            RootPath = _root,
+            RootPath = root ?? _root,
             MaxFileBytes = 1024,
             RequireAntivirus = requireAntivirus
         }),

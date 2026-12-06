@@ -22,13 +22,10 @@ public sealed class FileStorageService(
     {
         var value = options.Value;
         var root = Path.GetFullPath(value.RootPath);
-        Directory.CreateDirectory(root);
+        CheckDirectoryPath(new DirectoryInfo(root), create: true);
         var extension = Path.GetExtension(Path.GetFileName(fileName));
-        var relative = Path.Combine(DateTime.UtcNow.ToString("yyyy/MM/dd"), $"{Guid.NewGuid():N}{extension}");
-        var destination = Path.GetFullPath(Path.Combine(root, relative));
-        if (!destination.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Invalid storage path.");
-        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        var prefix = StorageInventoryRules.Prefix(DateOnly.FromDateTime(DateTime.UtcNow));
+        var relative = Path.Combine(prefix, $"{Guid.NewGuid():N}{extension}");
 
         using var buffer = await StorageUploadBuffer.ReadAsync(content, value.MaxFileBytes, cancellationToken);
         var scan = await threatScanner.ScanAsync(buffer, cancellationToken);
@@ -39,6 +36,8 @@ public sealed class FileStorageService(
         if (scan.Status == FileThreatScanStatus.Unavailable)
             logger.LogWarning("File storage is proceeding because antivirus is explicitly optional in this environment.");
         buffer.Position = 0;
+        cancellationToken.ThrowIfCancellationRequested();
+        var destination = ResolvePrivatePath(relative, createParent: true);
         var created = false;
         try
         {
@@ -51,8 +50,8 @@ public sealed class FileStorageService(
         {
             if (created)
             {
-                try { File.Delete(destination); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                try { File.Delete(ResolvePrivatePath(relative)); }
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
                 {
                     logger.LogWarning("A partial private upload could not be removed.");
                 }
@@ -151,14 +150,9 @@ public sealed class FileStorageService(
 
     private DirectoryInfo? InventoryDirectory(string prefix, CancellationToken ct)
     {
-        var directory = new DirectoryInfo(Path.GetFullPath(options.Value.RootPath));
-        foreach (var segment in prefix.Split('/'))
-        {
-            ct.ThrowIfCancellationRequested();
-            if (!CheckInventoryDirectory(directory)) return null;
-            directory = new DirectoryInfo(Path.Combine(directory.FullName, segment));
-        }
-        return CheckInventoryDirectory(directory) ? directory : null;
+        ct.ThrowIfCancellationRequested();
+        var directory = new DirectoryInfo(Path.Combine(Path.GetFullPath(options.Value.RootPath), prefix));
+        return CheckDirectoryPath(directory) ? directory : null;
     }
 
     private static InventoryObject Describe(FileInfo file, string prefix)
@@ -169,31 +163,47 @@ public sealed class FileStorageService(
         return new(prefix + "/" + file.Name, changed, $"{changed.Ticks}:{file.Length}");
     }
 
-    private static bool CheckInventoryDirectory(DirectoryInfo directory)
+    private static bool CheckDirectoryPath(DirectoryInfo directory, bool create = false)
     {
-        try
+        if (directory.Parent is { } parent && !CheckDirectoryPath(parent, create)) return false;
+        var attributes = ReadAttributes(directory.FullName);
+        if (attributes is { } existing)
         {
-            var attributes = File.GetAttributes(directory.FullName);
-            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                throw new IOException("Storage inventory requires an ordinary directory.");
+            if ((existing & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                throw new InvalidDataException("Private storage requires ordinary directories.");
             return true;
         }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return false;
-        }
+        if (!create) return false;
+        directory.Create();
+        if ((File.GetAttributes(directory.FullName) & (FileAttributes.Directory | FileAttributes.ReparsePoint))
+            != FileAttributes.Directory)
+            throw new InvalidDataException("Private storage requires ordinary directories.");
+        return true;
     }
 
-    private string ResolvePrivatePath(string storagePath)
+    private string ResolvePrivatePath(string storagePath, bool createParent = false)
     {
-        var root = Path.GetFullPath(options.Value.RootPath);
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Value.RootPath));
         if (string.IsNullOrWhiteSpace(storagePath) || Path.IsPathRooted(storagePath))
             throw new InvalidDataException("Invalid storage path.");
         var path = Path.GetFullPath(Path.Combine(root, storagePath));
+        var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (!path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, comparison))
+        if (path.Equals(root, comparison) || !path.StartsWith(prefix, comparison))
             throw new InvalidDataException("Invalid storage path.");
+        if (CheckDirectoryPath(new DirectoryInfo(Path.GetDirectoryName(path)!), createParent) &&
+            ReadAttributes(path) is { } attributes &&
+            (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new InvalidDataException("Private storage requires an ordinary file.");
         return path;
     }
 
+    private static FileAttributes? ReadAttributes(string path)
+    {
+        try { return File.GetAttributes(path); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
 }
