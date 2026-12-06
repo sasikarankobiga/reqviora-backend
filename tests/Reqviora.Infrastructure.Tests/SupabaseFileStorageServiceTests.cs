@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.Options;
@@ -8,6 +9,30 @@ namespace Reqviora.Infrastructure.Tests;
 
 public sealed class SupabaseFileStorageServiceTests
 {
+    [Fact]
+    public async Task Upload_uses_the_utc_gregorian_date_with_a_non_gregorian_current_culture()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("th-TH");
+            var service = Service(new RecordingHandler());
+            using var upload = new MemoryStream([1, 2, 3]);
+            var before = DateOnly.FromDateTime(DateTime.UtcNow);
+            var path = await service.SaveAsync(upload, "requirements.txt");
+            var after = DateOnly.FromDateTime(DateTime.UtcNow);
+            var parts = path.Split('/');
+            Assert.Equal(4, parts.Length);
+            var actual = DateOnly.ParseExact(string.Join('/', parts.Take(3)), "yyyy/MM/dd",
+                CultureInfo.InvariantCulture);
+            Assert.InRange(actual, before, after);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
     [Fact]
     public async Task Upload_sign_and_delete_use_private_authenticated_routes()
     {

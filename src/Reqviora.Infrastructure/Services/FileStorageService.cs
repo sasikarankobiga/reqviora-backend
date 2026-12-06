@@ -24,7 +24,8 @@ public sealed class FileStorageService(
         var root = Path.GetFullPath(value.RootPath);
         CheckDirectoryPath(new DirectoryInfo(root), create: true);
         var extension = Path.GetExtension(Path.GetFileName(fileName));
-        var relative = Path.Combine(DateTime.UtcNow.ToString("yyyy/MM/dd"), $"{Guid.NewGuid():N}{extension}");
+        var prefix = StorageInventoryRules.Prefix(DateOnly.FromDateTime(DateTime.UtcNow));
+        var relative = Path.Combine(prefix, $"{Guid.NewGuid():N}{extension}");
 
         using var buffer = await StorageUploadBuffer.ReadAsync(content, value.MaxFileBytes, cancellationToken);
         var scan = await threatScanner.ScanAsync(buffer, cancellationToken);

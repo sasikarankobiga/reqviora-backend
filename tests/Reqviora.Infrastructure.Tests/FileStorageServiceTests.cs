@@ -109,6 +109,28 @@ public sealed class FileStorageServiceTests : IDisposable
         Assert.Null(await service.CreateSignedReadUrlAsync(path, TimeSpan.FromMinutes(5)));
     }
 
+    [Fact]
+    public async Task Inventory_finds_uploads_when_the_current_culture_uses_dots_in_dates()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+            var service = Service(new StubScanner(FileThreatScanStatus.Clean), true);
+            using var upload = new MemoryStream([1, 2, 3]);
+            var day = DateOnly.FromDateTime(DateTime.UtcNow);
+            var path = await service.SaveAsync(upload, "requirements.txt");
+            var inventory = await service.ListAsync(day, default);
+            if (day != DateOnly.FromDateTime(DateTime.UtcNow) && inventory.Objects.Length == 0)
+                inventory = await service.ListAsync(day.AddDays(1), default);
+            Assert.Equal(path, Assert.Single(inventory.Objects).Key);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
     [Theory]
     [InlineData("read")]
     [InlineData("delete")]

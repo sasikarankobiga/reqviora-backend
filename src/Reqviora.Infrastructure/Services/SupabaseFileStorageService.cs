@@ -24,7 +24,8 @@ public sealed class SupabaseFileStorageService(
             throw new IOException("The antivirus scanner is unavailable.");
 
         var extension = Path.GetExtension(Path.GetFileName(fileName));
-        var path = $"{DateTime.UtcNow:yyyy/MM/dd}/{Guid.NewGuid():N}{extension}";
+        var prefix = StorageInventoryRules.Prefix(DateOnly.FromDateTime(DateTime.UtcNow));
+        var path = $"{prefix}/{Guid.NewGuid():N}{extension}";
         buffer.Position = 0;
         using var request = Authorized(HttpMethod.Post, ObjectRoute(value, path), value);
         request.Headers.TryAddWithoutValidation("x-upsert", "false");
