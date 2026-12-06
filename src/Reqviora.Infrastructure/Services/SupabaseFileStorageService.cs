@@ -88,8 +88,17 @@ public sealed class SupabaseFileStorageService(
             await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
         var signed = json.RootElement.GetProperty("signedURL").GetString();
         if (string.IsNullOrWhiteSpace(signed)) throw new InvalidDataException("Storage returned no signed URL.");
-        return new Uri(http.BaseAddress!, signed.StartsWith("/storage/v1/", StringComparison.Ordinal)
-            ? signed : "/storage/v1" + signed);
+        var expectedPath = $"/storage/v1/object/sign/{Escape(value.SupabaseBucket)}/{EscapePath(ValidatePath(storagePath))}";
+        var relative = signed.StartsWith("/storage/v1/", StringComparison.Ordinal)
+            ? signed : "/storage/v1" + signed;
+        if (!Uri.TryCreate(http.BaseAddress!, relative, out var url) ||
+            url.Scheme != Uri.UriSchemeHttps ||
+            !string.Equals(url.Authority, http.BaseAddress!.Authority, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(url.AbsolutePath, expectedPath, StringComparison.Ordinal) ||
+            !url.Query.StartsWith("?token=", StringComparison.Ordinal) ||
+            url.Query.Length <= "?token=".Length || url.Fragment.Length != 0)
+            throw new InvalidDataException("Storage returned an invalid signed URL.");
+        return url;
     }
 
     public async Task<PrivateInventoryPage> ListAsync(DateOnly day, CancellationToken ct)
