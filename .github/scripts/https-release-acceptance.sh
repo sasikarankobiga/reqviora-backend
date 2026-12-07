@@ -80,6 +80,7 @@ preflight="$(curl "${curl_flags[@]}" --request OPTIONS --output /dev/null --dump
 grep -qiE '^access-control-allow-origin: https://localhost:3011[[:space:]]*$' "$work/cors.txt"
 grep -qiE '^access-control-allow-credentials: true[[:space:]]*$' "$work/cors.txt"
 echo "Isolated PostgreSQL HTTPS acceptance passed (live=$live ready=$ready admin=$is_unauthorized cors=$preflight)."
+python3 tools/operations/health_probe.py "$base" --ca-file "$work/localhost.crt"
 
 
 # A second real Kestrel process shares this run's disposable database.

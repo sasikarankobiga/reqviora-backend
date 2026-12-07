@@ -51,6 +51,8 @@ jobs:
       - name: Test backend load harness safeguards
         shell: pwsh
         run: .github/scripts/test-backend-load-harness.ps1
+      - name: Test external health monitoring probe safeguards
+        run: python3 tools/operations/test_health_probe.py
       - name: Test MCP stdio bridge wire and security
         run: python3 tools/mcp/test_reqviora_mcp_stdio.py
       - name: Test MCP bridge with independent Python SDK client
