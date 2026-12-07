@@ -61,7 +61,13 @@ public static class ProductionConfigurationValidator
         var origins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
         Require(origins.Length > 0, "Production requires at least one explicit Cors:AllowedOrigins entry.");
         foreach (var origin in origins)
+        {
             RequireSecureUrl(origin, "Cors:AllowedOrigins");
+            // ASP.NET CORS compares serialized origins rather than arbitrary HTTPS URLs.
+            var uri = new Uri(origin, UriKind.Absolute);
+            Require(string.Equals(origin, uri.GetLeftPart(UriPartial.Authority), StringComparison.Ordinal),
+                "Cors:AllowedOrigins must contain canonical HTTPS origins only (no path, query, fragment or trailing slash).");
+        }
 
         Require(configuration.GetValue("Invitations:ExpirationHours", 72) is >= 1 and <= 720,
             "Invitations:ExpirationHours must be between 1 and 720.");

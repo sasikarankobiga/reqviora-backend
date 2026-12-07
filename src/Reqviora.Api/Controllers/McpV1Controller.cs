@@ -71,7 +71,6 @@ public sealed class McpV1Controller(
                 : Content(revision.SnapshotJson, "application/json"),
             "reqviora.validation.latest" => Ok(await db.ValidationRuns.AsNoTracking()
                 .Where(run => run.Id == revision.ValidationRunId)
-                .OrderByDescending(run => run.ValidatedAt)
                 .Select(run => new { run.Id, run.DraftVersionId, run.Passed, run.ValidatedAt })
                 .FirstOrDefaultAsync(cancellationToken)),
             _ => BadRequest(new { error = "MCP_TOOL_NOT_ALLOWED" })

@@ -57,6 +57,22 @@ public sealed partial class LiveInputProviderAcceptanceTests
                 await downloaded.CopyToAsync(copy, ct);
                 if (!copy.ToArray().AsSpan().SequenceEqual(payload))
                     throw new InvalidDataException();
+
+                // Establish that both fresh-read routes work for this exact object
+                // before relying on their absence responses during cleanup.
+                using var metadata = FreshFixtureRequest(
+                    $"storage/v1/object/info/{AcceptanceBucket}/{path}", key);
+                using var present = await http.SendAsync(metadata, HttpCompletionOption.ResponseHeadersRead, ct);
+                present.EnsureSuccessStatusCode();
+                using var fresh = FreshFixtureRequest(
+                    $"storage/v1/object/{AcceptanceBucket}/{path}", key);
+                using var freshResponse = await http.SendAsync(fresh, HttpCompletionOption.ResponseHeadersRead, ct);
+                freshResponse.EnsureSuccessStatusCode();
+                await using var freshStream = await freshResponse.Content.ReadAsStreamAsync(ct);
+                var freshBytes = new byte[payload.Length + 1];
+                var freshCount = await freshStream.ReadAtLeastAsync(freshBytes, freshBytes.Length, false, ct);
+                if (freshCount != payload.Length || !freshBytes.AsSpan(0, freshCount).SequenceEqual(payload))
+                    throw new InvalidDataException();
             });
 
             await SafeStage("Supabase anonymous denial and signed read", async ct =>
@@ -108,10 +124,26 @@ public sealed partial class LiveInputProviderAcceptanceTests
                 await SafeStage("Supabase synthetic object cleanup", async ct =>
                 {
                     await storage.DeleteAsync(path!, ct);
-                    using var request = AuthorizedFixtureRequest($"storage/v1/object/{AcceptanceBucket}/{path}", key);
-                    using var missing = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-                    if (missing.StatusCode is not (HttpStatusCode.BadRequest or HttpStatusCode.NotFound))
-                        throw new InvalidDataException();
+                    // A previously downloaded object can still be served by the CDN.
+                    // Check the metadata and a fresh, cache-busted object read; a successful
+                    // DELETE alone is not sufficient. Keep retries bounded and fail closed.
+                    for (var attempt = 0; attempt <= 12; attempt++)
+                    {
+                        using var metadata = FreshFixtureRequest(
+                            $"storage/v1/object/info/{AcceptanceBucket}/{path}", key);
+                        using var info = await http.SendAsync(metadata, HttpCompletionOption.ResponseHeadersRead, ct);
+                        using var request = FreshFixtureRequest(
+                            $"storage/v1/object/{AcceptanceBucket}/{path}", key);
+                        using var missing = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+                        var metadataMissing = IsFixtureMissing(info.StatusCode);
+                        var objectMissing = IsFixtureMissing(missing.StatusCode);
+                        if (metadataMissing && objectMissing) return;
+                        if ((!metadataMissing && !info.IsSuccessStatusCode) ||
+                            (!objectMissing && !missing.IsSuccessStatusCode))
+                            throw new InvalidDataException();
+                        if (attempt < 12) await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                    }
+                    throw new InvalidDataException("Deleted synthetic object remains accessible through fresh reads.");
                 });
         }
     }
@@ -123,6 +155,16 @@ public sealed partial class LiveInputProviderAcceptanceTests
         request.Headers.TryAddWithoutValidation("apikey", key);
         return request;
     }
+
+    private static HttpRequestMessage FreshFixtureRequest(string route, string key)
+    {
+        var request = AuthorizedFixtureRequest($"{route}?cacheNonce={Guid.NewGuid():N}", key);
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+        return request;
+    }
+
+    private static bool IsFixtureMissing(HttpStatusCode status) =>
+        status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound;
 
     // Only a locally generated 16-byte fixture is supplied. Real antivirus
     // behavior is exercised by the independent isolated ClamAV CI test.

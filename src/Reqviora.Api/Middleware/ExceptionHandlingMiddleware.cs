@@ -14,8 +14,17 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
         {
             await next(context);
         }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // The client disconnected; do not attempt another response.
+            return;
+        }
         catch (Exception exception)
         {
+            // Do not rewrite headers or append an error document to an already-started response.
+            if (context.Response.HasStarted)
+                throw;
+
             var (status, title) = exception switch
             {
                 DbUpdateConcurrencyException => (HttpStatusCode.Conflict, "The resource changed. Reload and retry."),
