@@ -51,6 +51,14 @@ jobs:
       - name: Test backend load harness safeguards
         shell: pwsh
         run: .github/scripts/test-backend-load-harness.ps1
+      - name: Test MCP stdio bridge wire and security
+        run: python3 tools/mcp/test_reqviora_mcp_stdio.py
+      - name: Test MCP bridge with independent Python SDK client
+        timeout-minutes: 4
+        run: |
+          python3 -m venv "$RUNNER_TEMP/reqviora-mcp-client"
+          "$RUNNER_TEMP/reqviora-mcp-client/bin/python" -m pip install --disable-pip-version-check --no-cache-dir mcp==1.30.0
+          "$RUNNER_TEMP/reqviora-mcp-client/bin/python" tools/mcp/test_reqviora_mcp_sdk.py
       - name: Restore tools and dependencies
         run: |
           dotnet tool restore
