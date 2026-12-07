@@ -7,6 +7,12 @@ set -euo pipefail
 : "${PGPASSWORD:?PGPASSWORD is required}"
 : "${PGDATABASE:?PGDATABASE is required}"
 
+# Only the disposable GitHub Actions service is supported.
+[[ "${GITHUB_ACTIONS:-}" == true && "$PGHOST" == 127.0.0.1 && "$PGPORT" == 5432 && "$PGDATABASE" == postgres && -z "${PGHOSTADDR:-}" ]] || {
+  echo "Restore drill requires the isolated Actions PostgreSQL fixture." >&2
+  exit 1
+}
+
 expected_major="${POSTGRES_CLIENT_MAJOR:-16}"
 declare -A postgres_tools
 for tool in pg_dump pg_restore psql createdb dropdb; do
@@ -36,12 +42,18 @@ fi
 source_tables="$(${postgres_tools[psql]} --tuples-only --no-align \
   --command="SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');")"
 
-restore_database="reqviora_restore_drill_${GITHUB_RUN_ID:-local}_${RANDOM}"
+fixture_counts_sql="SELECT (SELECT count(*) FROM reqviora_review.requirements), (SELECT count(*) FROM reqviora_review.events), (SELECT count(*) FROM reqviora_review.clarifications);"
+source_counts="$("${postgres_tools[psql]}" -X --tuples-only --no-align --command="$fixture_counts_sql")"
+
+restore_database="reqviora_restore_drill_$(openssl rand -hex 12)"
+restore_created=false
 work_directory="$(mktemp -d "${RUNNER_TEMP:-/tmp}/reqviora-backup.XXXXXX")"
 dump_file="${work_directory}/reqviora.dump"
 
 cleanup() {
-  "${postgres_tools[dropdb]}" --if-exists --force "${restore_database}" >/dev/null 2>&1 || true
+  if [[ "$restore_created" == true ]]; then
+    "${postgres_tools[dropdb]}" --if-exists --force "${restore_database}" >/dev/null 2>&1 || true
+  fi
   rm -f -- "${dump_file}" "${dump_file}.sha256"
   rmdir -- "${work_directory}" 2>/dev/null || true
 }
@@ -52,6 +64,7 @@ sha256sum "${dump_file}" > "${dump_file}.sha256"
 sha256sum --check "${dump_file}.sha256"
 
 "${postgres_tools[createdb]}" "${restore_database}"
+restore_created=true
 "${postgres_tools[pg_restore]}" --exit-on-error --no-owner --no-privileges \
   --dbname="${restore_database}" "${dump_file}"
 
@@ -59,7 +72,8 @@ restored_tables="$(${postgres_tools[psql]} --dbname="${restore_database}" --tupl
   --command="SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');")"
 restored_fixture="$(${postgres_tools[psql]} --dbname="${restore_database}" --tuples-only --no-align \
   --command="SELECT to_regclass('reqviora_review.requirements') IS NOT NULL AND to_regclass('reqviora_review.events') IS NOT NULL AND to_regclass('reqviora_review.clarifications') IS NOT NULL;")"
-if [[ "${restored_tables}" != "${source_tables}" || "${restored_fixture}" != "t" ]]; then
+restored_counts="$("${postgres_tools[psql]}" -X --dbname="$restore_database" --tuples-only --no-align --command="$fixture_counts_sql")"
+if [[ "${restored_tables}" != "${source_tables}" || "${restored_fixture}" != "t" || "$restored_counts" != "$source_counts" ]]; then
   echo "Restore drill schema verification failed (source=${source_tables}, restored=${restored_tables})." >&2
   exit 1
 fi

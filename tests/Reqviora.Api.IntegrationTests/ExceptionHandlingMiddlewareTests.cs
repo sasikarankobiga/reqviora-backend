@@ -52,6 +52,25 @@ public sealed class ExceptionHandlingMiddlewareTests
         Assert.DoesNotContain(privateDetail, await reader.ReadToEndAsync());
     }
 
+    [Fact]
+    public async Task Client_abort_does_not_write_a_problem_or_log_a_server_error()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var context = new DefaultHttpContext { RequestAborted = cancellation.Token };
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+        var logger = new CapturingLogger();
+        var middleware = new ExceptionHandlingMiddleware(
+            _ => throw new OperationCanceledException(cancellation.Token), logger);
+
+        await middleware.InvokeAsync(context);
+
+        Assert.Equal(0L, body.Length);
+        Assert.Null(logger.Exception);
+        Assert.Null(context.Response.ContentType);
+    }
+
     private sealed class CapturingLogger : ILogger<ExceptionHandlingMiddleware>
     {
         public Exception? Exception { get; private set; }
