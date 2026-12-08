@@ -29,9 +29,20 @@ public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions
         if (string.IsNullOrWhiteSpace(_options.ApiKey))
             throw new InvalidOperationException("OCR API key is not configured.");
 
-        using var buffer = new MemoryStream();
-        await fileContent.CopyToAsync(buffer, cancellationToken);
-        if (buffer.Length != document.SizeBytes)
+        // The input contract caps declared size at 25 MB. Read only that
+        // many bytes and probe for overflow before contacting the provider.
+        var buffer = new byte[checked((int)document.SizeBytes)];
+        try
+        {
+            await fileContent.ReadExactlyAsync(buffer.AsMemory(), cancellationToken);
+        }
+        catch (EndOfStreamException)
+        {
+            throw new DocumentOcrException("Document size does not match its metadata.");
+        }
+
+        var overflow = new byte[1];
+        if (await fileContent.ReadAsync(overflow.AsMemory(), cancellationToken) != 0)
             throw new DocumentOcrException("Document size does not match its metadata.");
 
         var maxAttempts = Math.Clamp(_options.MaxAttempts, 1, 5);
@@ -42,7 +53,7 @@ public sealed class HttpDocumentOcrProvider(HttpClient http, IOptions<OcrOptions
             try
             {
                 using var form = new MultipartFormDataContent();
-                using var content = new ByteArrayContent(buffer.ToArray());
+                using var content = new ByteArrayContent(buffer);
                 content.Headers.ContentType = MediaTypeHeaderValue.Parse(document.MediaType);
                 form.Add(content, "file", document.FileName);
                 form.Add(new StringContent(_options.Provider), "provider");
