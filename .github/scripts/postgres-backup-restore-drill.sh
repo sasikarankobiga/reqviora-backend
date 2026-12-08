@@ -42,7 +42,6 @@ fi
 source_tables="$(${postgres_tools[psql]} --tuples-only --no-align \
   --command="SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');")"
 
- Varmitha
 # Compare row counts and deterministic SHA-256 content fingerprints without
 # printing review data. Empty review tables still do not prove populated recovery.
 review_fingerprint() {
@@ -63,10 +62,6 @@ review_fingerprint() {
       ORDER BY 1;"
 }
 source_fingerprint="$(review_fingerprint "$PGDATABASE")"
-
-fixture_counts_sql="SELECT (SELECT count(*) FROM reqviora_review.requirements), (SELECT count(*) FROM reqviora_review.events), (SELECT count(*) FROM reqviora_review.clarifications);"
-source_counts="$("${postgres_tools[psql]}" -X --tuples-only --no-align --command="$fixture_counts_sql")"
- develop
 
 restore_database="reqviora_restore_drill_$(openssl rand -hex 12)"
 restore_created=false
@@ -95,12 +90,9 @@ restored_tables="$(${postgres_tools[psql]} --dbname="${restore_database}" --tupl
   --command="SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');")"
 restored_fixture="$(${postgres_tools[psql]} --dbname="${restore_database}" --tuples-only --no-align \
   --command="SELECT to_regclass('reqviora_review.requirements') IS NOT NULL AND to_regclass('reqviora_review.events') IS NOT NULL AND to_regclass('reqviora_review.clarifications') IS NOT NULL;")"
- Varmitha
 restored_fingerprint="$(review_fingerprint "$restore_database")"
 if [[ "${restored_tables}" != "${source_tables}" || "${restored_fixture}" != "t" || "$restored_fingerprint" != "$source_fingerprint" ]]; then
   echo "Restore drill schema or review content verification failed (source=${source_tables}, restored=${restored_tables})." >&2
-
- develop
   exit 1
 fi
 
