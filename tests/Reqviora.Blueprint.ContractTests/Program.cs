@@ -89,6 +89,11 @@ int failed = 0;
 
 // GENERAL TEST RUNNER
 
+static string SourceDirectory(
+    [System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "") =>
+    new FileInfo(sourceFile).DirectoryName
+    ?? throw new DirectoryNotFoundException("Blueprint contract test source directory is unavailable.");
+
 void Test(string name, Action action)
 {
     try
@@ -165,7 +170,7 @@ Test("Existing Day 01 example passes semantic validation",
     () =>
     {
         var folder =
-            new DirectoryInfo(AppContext.BaseDirectory);
+            new DirectoryInfo(SourceDirectory());
 
         string? file = null;
 

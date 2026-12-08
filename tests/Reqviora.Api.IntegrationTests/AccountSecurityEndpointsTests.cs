@@ -1342,6 +1342,12 @@ public sealed partial class AccountSecurityEndpointsTests
         {
             builder.UseSetting("ConnectionStrings:ReqvioraDatabase", "Host=localhost;Database=unused");
             builder.UseSetting("Jwt:Key", "account-test-signing-key-at-least-32-characters");
+            builder.UseSetting("AI:Enabled", "false");
+            builder.UseSetting("AI:Provider", "OpenAICompatible");
+            builder.UseSetting("AI:GeminiApiKey", string.Empty);
+            builder.UseSetting("AI:GeminiModel", string.Empty);
+            builder.UseSetting("Stitch:Enabled", "false");
+            builder.UseSetting("Stitch:ApiKey", string.Empty);
             builder.UseSetting("AccountLinks:BaseUrl", "https://app.example.test");
             builder.UseSetting("Cors:AllowedOrigins:0", "https://app.example.test");
             if (_admin) builder.UseSetting("Security:AdminEmails:0", User.Email);

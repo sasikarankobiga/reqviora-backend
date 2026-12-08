@@ -457,10 +457,11 @@ Console.WriteLine($"FAILED: {failed}");
 return failed == 0 ? 0 : 1;
 
 // Locate repository by its checked-in schema.
-static string FindRepositoryRoot()
+static string FindRepositoryRoot(
+    [System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
 {
     DirectoryInfo? folder =
-        new(AppContext.BaseDirectory);
+        new FileInfo(sourceFile).Directory;
 
     while (folder is not null)
     {

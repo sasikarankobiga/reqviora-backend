@@ -592,7 +592,12 @@ public sealed class McpGrantEndpointsTests
             builder.UseSetting("Jwt:Key", _jwtSigningKey);
             builder.UseSetting("Mcp:Enabled", "true");
             builder.UseSetting("AI:Enabled", _aiEnabled.ToString());
+            builder.UseSetting("AI:Provider", "OpenAICompatible");
             builder.UseSetting("AI:ApiKey", string.Empty);
+            builder.UseSetting("AI:GeminiApiKey", string.Empty);
+            builder.UseSetting("AI:GeminiModel", string.Empty);
+            builder.UseSetting("Stitch:Enabled", "false");
+            builder.UseSetting("Stitch:ApiKey", string.Empty);
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IHostedService>();
