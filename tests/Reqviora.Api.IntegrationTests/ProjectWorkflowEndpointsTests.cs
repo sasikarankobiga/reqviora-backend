@@ -124,6 +124,52 @@ public sealed partial class ProjectWorkflowEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Project_metadata_get_put_and_lists_are_isolated_in_both_directions()
+    {
+        using var owner = CreateClient(_factory.Owner);
+        using var other = CreateClient(_factory.OtherUser);
+        using var created = await other.PostAsJsonAsync("/api/projects", new
+        {
+            name = "Other private project",
+            description = "Isolation acceptance fixture"
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var otherProject = await created.Content.ReadFromJsonAsync<ProjectResponseDto>();
+        Assert.NotNull(otherProject);
+
+        using var ownerOwn = await owner.GetAsync($"/api/projects/{_factory.Project.Id}");
+        using var otherOwn = await other.GetAsync($"/api/projects/{otherProject.Id}");
+        Assert.Equal(HttpStatusCode.OK, ownerOwn.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, otherOwn.StatusCode);
+
+        using var ownerReadsOther = await owner.GetAsync($"/api/projects/{otherProject.Id}");
+        using var otherReadsOwner = await other.GetAsync($"/api/projects/{_factory.Project.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, ownerReadsOther.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, otherReadsOwner.StatusCode);
+
+        var blockedUpdate = new
+        {
+            name = "Blocked cross-user update",
+            description = "Must remain private"
+        };
+        using var ownerWritesOther = await owner.PutAsJsonAsync(
+            $"/api/projects/{otherProject.Id}", blockedUpdate);
+        using var otherWritesOwner = await other.PutAsJsonAsync(
+            $"/api/projects/{_factory.Project.Id}", blockedUpdate);
+        Assert.Equal(HttpStatusCode.NotFound, ownerWritesOther.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, otherWritesOwner.StatusCode);
+
+        var ownerProjects = await owner.GetFromJsonAsync<ProjectResponseDto[]>("/api/projects");
+        var otherProjects = await other.GetFromJsonAsync<ProjectResponseDto[]>("/api/projects");
+        Assert.NotNull(ownerProjects);
+        Assert.NotNull(otherProjects);
+        Assert.Contains(ownerProjects, project => project.Id == _factory.Project.Id);
+        Assert.DoesNotContain(ownerProjects, project => project.Id == otherProject.Id);
+        Assert.Contains(otherProjects, project => project.Id == otherProject.Id);
+        Assert.DoesNotContain(otherProjects, project => project.Id == _factory.Project.Id);
+    }
+
+    [Fact]
     public async Task Other_users_cannot_write_project_workflows()
     {
         using var client = CreateClient(_factory.OtherUser);
@@ -1755,6 +1801,12 @@ public sealed partial class ProjectWorkflowEndpointsTests : IDisposable
         {
             builder.UseSetting("ConnectionStrings:ReqvioraDatabase", "Host=localhost;Database=unused");
             builder.UseSetting("Jwt:Key", "workflow-test-signing-key-at-least-32-characters");
+            builder.UseSetting("AI:Enabled", _enableAiForTest.ToString());
+            builder.UseSetting("AI:Provider", "OpenAICompatible");
+            builder.UseSetting("AI:GeminiApiKey", string.Empty);
+            builder.UseSetting("AI:GeminiModel", string.Empty);
+            builder.UseSetting("Stitch:Enabled", "false");
+            builder.UseSetting("Stitch:ApiKey", string.Empty);
             builder.UseSetting("RateLimiting:AiRequestsPerMinute",
                 _aiRequestsPerMinute.ToString(System.Globalization.CultureInfo.InvariantCulture));
             builder.UseSetting("Policies:external-ai:Published", "true");
