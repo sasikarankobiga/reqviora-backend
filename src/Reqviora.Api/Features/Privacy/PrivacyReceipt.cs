@@ -27,6 +27,7 @@ public sealed record PrivacyReceipt(Guid Id, Guid UserId, string Kind, string St
             PrivacyRequestState.Running => "executing",
             PrivacyRequestState.Completed => "completed",
             PrivacyRequestState.Failed => "failed",
+            PrivacyRequestState.Rejected => "rejected",
             _ => "cancelled"
         }, DateTimeOffset.FromUnixTimeSeconds(row.Created), DateTimeOffset.FromUnixTimeSeconds(row.Changed),
         row.Expires.HasValue ? DateTimeOffset.FromUnixTimeSeconds(row.Expires.Value) : null,

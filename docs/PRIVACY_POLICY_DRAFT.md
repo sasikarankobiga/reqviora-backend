@@ -1,7 +1,7 @@
 # Privacy policy draft
 
 Status: **engineering draft for owner and legal review; not approved legal text**.
-Last engineering update: 2026-12-05.
+Last engineering update: 2026-12-08.
 
 ## Who controls the data
 
@@ -43,7 +43,7 @@ Engineering defaults and approval gates are described in [DATA_RETENTION_POLICY.
 
 Authenticated, verified users can request an encrypted personal-data export after re-entering the current password. The package includes account/profile data; owned projects and requirements; membership; owned document metadata and extracted segments; billing records associated with the account; login and user audit history; policy decisions; AI usage; and privacy-request history. It excludes password hashes, refresh/action token values or hashes, MFA secrets, API keys and other users' private content.
 
-Users can request deletion only after password reauthentication and the exact confirmation phrase. Requests are idempotent, reviewable, revision-protected, cancellable, audited, and require a separate administrator with administrator MFA. Approval schedules a configurable waiting period. Durable leasing, retry, failure and completion states exist, but execution is disabled by default and the production executor is policy-blocked. A safety guard prevents leasing when the registered executor is unavailable even if the feature switch is mistakenly enabled; retries are bounded and eventually terminate with a sanitized exhaustion code. No data is deleted because retention, shared-project transfer and legal-record rules are not yet approved. Concurrency, cancellation/lease race, restart recovery, policy-block and retry exhaustion have automated lifecycle tests; native provider concurrency remains opt-in and was not run without an isolated database.
+Users can request deletion after entering their current password and the exact confirmation phrase. A separate administrator with MFA approves or rejects the request. The waiting period for newly approved requests defaults to 14 days, and users can cancel before execution starts. Shared project owners can propose an existing eligible member, who must accept in their own Privacy Center. Acceptance records intent while retaining current ownership and access. The service records request status and audit events and uses the existing email service for status notifications. Automatic deletion is disabled and subject to policy approval. Per-record retention, legal holds, ownership changes, provider deletion and backup expiry require separate decisions.
 
 Contact, identity-verification, objection/restriction/correction/portability, appeal, response-time, representative, child-safety and regulator procedures require legal/owner completion.
 

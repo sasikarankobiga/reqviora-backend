@@ -13,7 +13,8 @@ public enum PrivacyRequestState
     Scheduled,
     Running,
     Completed,
-    Failed
+    Failed,
+    Rejected
 }
 
 public sealed class PrivacyRequest : BaseEntity
