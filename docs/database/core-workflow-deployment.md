@@ -11,7 +11,7 @@
 ## Schema deployment order
 
 1. Apply the checked-in EF Core migrations for the intended provider using the commands in `README.md` and `rashmina-persistence.md`.
-2. Apply `database/reqviora_review/001_create_review_store.sql` and `002_create_clarifications.sql` in order for PostgreSQL. For SQL Server use their `.sqlserver.sql` counterparts, with a client that handles `GO` batches.
+2. Apply `database/reqviora_review/001_create_review_store.sql`, `002_create_clarifications.sql`, and `003_harden_private_schema.sql` in order for PostgreSQL. Always apply the final hardening script after adding review objects so PUBLIC and Supabase client roles retain no schema, table, sequence, routine, or default privileges. For SQL Server use the `.sqlserver.sql` counterparts for 001 and 002, with a client that handles `GO` batches.
 3. Keep the review schema private, and verify the backend database role can access it. Do not grant browser roles access or expose it through the Supabase Data API.
 4. Start the API and check `/health/live` and `/health/ready`. The review readiness probe verifies that the three tables and their expected columns are readable; it does not apply migrations, check all constraints or prove write permissions. HTTP 503 means a readiness dependency is unavailable. Inspect server-side logs without sharing credentials.
 5. On a disposable local database, run both review smoke executables with their respective `REQVIORA_REVIEW_PG` and `REQVIORA_REVIEW_SQLSERVER` variables. They execute DDL and write fixtures; never run them against shared Supabase (including through a localhost tunnel).

@@ -35,7 +35,9 @@ dotnet ef database update --configuration Release --no-build --project src/Reqvi
 
 cp database/reqviora_review/001_create_review_store.sql "$work/review.sql"
 cp database/reqviora_review/002_create_clarifications.sql "$work/clarifications.sql"
-psql --dbname="$database" --set=ON_ERROR_STOP=1 --file="$work/review.sql" --file="$work/clarifications.sql"
+cp database/reqviora_review/003_harden_private_schema.sql "$work/review-hardening.sql"
+psql --dbname="$database" --set=ON_ERROR_STOP=1 --file="$work/review.sql" \
+  --file="$work/clarifications.sql" --file="$work/review-hardening.sql"
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -addext subjectAltName=DNS:localhost -keyout "$work/localhost.key" -out "$work/localhost.crt" 2>/dev/null

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -64,8 +65,10 @@ public static class DependencyInjection
             if (databaseProvider.Equals("SqlServer", StringComparison.OrdinalIgnoreCase))
                 options.UseSqlServer(connectionString, sql => sql.MigrationsAssembly("Reqviora.SqlServer.Persistence"));
             else
-                options.UseNpgsql(connectionString, npgsql =>
-                    npgsql.MigrationsAssembly(typeof(ReqvioraDbContext).Assembly.FullName));
+                options
+                    .UseNpgsql(connectionString, npgsql =>
+                        npgsql.MigrationsAssembly(typeof(ReqvioraDbContext).Assembly.FullName))
+                    .ReplaceService<IMigrationsSqlGenerator, ReqvioraNpgsqlMigrationsSqlGenerator>();
         });
 
         var healthChecks = services.AddHealthChecks()

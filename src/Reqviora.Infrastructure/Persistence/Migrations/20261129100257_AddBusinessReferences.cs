@@ -726,7 +726,9 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
 
             migrationBuilder.Sql("""
                 CREATE FUNCTION public.reqviora_preserve_business_reference()
-                RETURNS trigger LANGUAGE plpgsql AS $$
+                RETURNS trigger LANGUAGE plpgsql
+                SET search_path = pg_catalog
+                AS $$
                 BEGIN
                     IF NEW."ReferenceNumber" IS DISTINCT FROM OLD."ReferenceNumber" THEN
                         RAISE EXCEPTION 'A business reference cannot be changed' USING ERRCODE = '23514';
@@ -734,21 +736,23 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                     RETURN NEW;
                 END;
                 $$;
-                """);
+                """).Annotation(ReqvioraNpgsqlMigrationsSqlGenerator.IdempotentDdlAnnotation, true);
             foreach (var table in ReferencedTables)
                 migrationBuilder.Sql($"""
                     CREATE TRIGGER "TR_BusinessReferenceImmutable"
                     BEFORE UPDATE OF "ReferenceNumber" ON public."{table}"
                     FOR EACH ROW EXECUTE FUNCTION public.reqviora_preserve_business_reference()
-                    """);
+                    """).Annotation(ReqvioraNpgsqlMigrationsSqlGenerator.IdempotentDdlAnnotation, true);
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             foreach (var table in ReferencedTables)
-                migrationBuilder.Sql($"DROP TRIGGER \"TR_BusinessReferenceImmutable\" ON public.\"{table}\"");
-            migrationBuilder.Sql("DROP FUNCTION public.reqviora_preserve_business_reference()");
+                migrationBuilder.Sql($"DROP TRIGGER \"TR_BusinessReferenceImmutable\" ON public.\"{table}\"")
+                    .Annotation(ReqvioraNpgsqlMigrationsSqlGenerator.IdempotentDdlAnnotation, true);
+            migrationBuilder.Sql("DROP FUNCTION public.reqviora_preserve_business_reference()")
+                .Annotation(ReqvioraNpgsqlMigrationsSqlGenerator.IdempotentDdlAnnotation, true);
 
             migrationBuilder.DropIndex(
                 name: "IX_Workspaces_ReferenceId",

@@ -9,13 +9,20 @@ public sealed class ProjectRepository(ReqvioraDbContext dbContext) : IProjectRep
 {
     public async Task<IReadOnlyCollection<Project>> GetAllAsync(
         Guid actorId,
-        CancellationToken cancellationToken = default) =>
-        await dbContext.Projects
+        CancellationToken cancellationToken = default)
+    {
+        var authorized = await dbContext.Projects
             .AsNoTracking()
             .Where(project => project.OwnerId == actorId || dbContext.ProjectMembers.Any(member =>
                 member.ProjectId == project.Id && member.UserId == actorId))
-            .OrderByDescending(project => project.LastModifiedAt ?? project.CreatedAt)
             .ToArrayAsync(cancellationToken);
+
+        // SQLite cannot translate DateTimeOffset ordering. Keep authorization in SQL,
+        // then order the already filtered project set consistently for every provider.
+        return authorized
+            .OrderByDescending(project => project.LastModifiedAt ?? project.CreatedAt)
+            .ToArray();
+    }
 
     public Task<Project?> GetByIdAsync(
         Guid projectId,

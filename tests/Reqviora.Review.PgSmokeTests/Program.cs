@@ -68,6 +68,8 @@ await using (var schema = new NpgsqlCommand(await File.ReadAllTextAsync(schemaPa
     await schema.ExecuteNonQueryAsync();
 await using (var schema = new NpgsqlCommand(await File.ReadAllTextAsync("database/reqviora_review/002_create_clarifications.sql"), connection))
     await schema.ExecuteNonQueryAsync();
+await using (var hardening = new NpgsqlCommand(await File.ReadAllTextAsync("database/reqviora_review/003_harden_private_schema.sql"), connection))
+    await hardening.ExecuteNonQueryAsync();
 
 try
 {
