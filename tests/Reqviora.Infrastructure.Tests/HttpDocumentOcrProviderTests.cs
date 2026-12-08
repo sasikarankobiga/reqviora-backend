@@ -87,6 +87,20 @@ public sealed class HttpDocumentOcrProviderTests
         Assert.Equal(1, handler.Calls);
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(100000)]
+    public async Task Metadata_size_mismatch_is_bounded_and_never_submitted(int actualSize)
+    {
+        var handler = new SequenceHandler(HttpStatusCode.OK, "{}");
+        using var stream = new MemoryStream(new byte[actualSize]);
+        var error = await Assert.ThrowsAsync<DocumentOcrException>(() => Service(handler).RecognizeAsync(
+            Request("pdf"), stream));
+        Assert.Equal("Document size does not match its metadata.", error.Message);
+        Assert.Equal(0, handler.Calls);
+        Assert.Equal(Math.Min(actualSize, 4), stream.Position);
+    }
+
     [Fact]
     public async Task Caller_cancellation_is_preserved()
     {

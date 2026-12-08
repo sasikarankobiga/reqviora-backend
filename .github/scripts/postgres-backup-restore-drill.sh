@@ -42,8 +42,26 @@ fi
 source_tables="$(${postgres_tools[psql]} --tuples-only --no-align \
   --command="SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');")"
 
-fixture_counts_sql="SELECT (SELECT count(*) FROM reqviora_review.requirements), (SELECT count(*) FROM reqviora_review.events), (SELECT count(*) FROM reqviora_review.clarifications);"
-source_counts="$("${postgres_tools[psql]}" -X --tuples-only --no-align --command="$fixture_counts_sql")"
+# Compare row counts and deterministic SHA-256 content fingerprints without
+# printing review data. Empty review tables still do not prove populated recovery.
+review_fingerprint() {
+  "${postgres_tools[psql]}" -X -q --set=ON_ERROR_STOP=1 --dbname="$1" \
+    --tuples-only --no-align --command="
+      SET TIME ZONE 'UTC';
+      SELECT 'requirements', count(*),
+        encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text, E'\\n' ORDER BY r.project_id, r.requirement_id), ''), 'UTF8')), 'hex')
+        FROM reqviora_review.requirements r
+      UNION ALL
+      SELECT 'events', count(*),
+        encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text, E'\\n' ORDER BY r.event_id), ''), 'UTF8')), 'hex')
+        FROM reqviora_review.events r
+      UNION ALL
+      SELECT 'clarifications', count(*),
+        encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text, E'\\n' ORDER BY r.project_id, r.requirement_id, r.question_id), ''), 'UTF8')), 'hex')
+        FROM reqviora_review.clarifications r
+      ORDER BY 1;"
+}
+source_fingerprint="$(review_fingerprint "$PGDATABASE")"
 
 restore_database="reqviora_restore_drill_$(openssl rand -hex 12)"
 restore_created=false
@@ -72,9 +90,9 @@ restored_tables="$(${postgres_tools[psql]} --dbname="${restore_database}" --tupl
   --command="SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');")"
 restored_fixture="$(${postgres_tools[psql]} --dbname="${restore_database}" --tuples-only --no-align \
   --command="SELECT to_regclass('reqviora_review.requirements') IS NOT NULL AND to_regclass('reqviora_review.events') IS NOT NULL AND to_regclass('reqviora_review.clarifications') IS NOT NULL;")"
-restored_counts="$("${postgres_tools[psql]}" -X --dbname="$restore_database" --tuples-only --no-align --command="$fixture_counts_sql")"
-if [[ "${restored_tables}" != "${source_tables}" || "${restored_fixture}" != "t" || "$restored_counts" != "$source_counts" ]]; then
-  echo "Restore drill schema verification failed (source=${source_tables}, restored=${restored_tables})." >&2
+restored_fingerprint="$(review_fingerprint "$restore_database")"
+if [[ "${restored_tables}" != "${source_tables}" || "${restored_fixture}" != "t" || "$restored_fingerprint" != "$source_fingerprint" ]]; then
+  echo "Restore drill schema or review content verification failed (source=${source_tables}, restored=${restored_tables})." >&2
   exit 1
 fi
 
