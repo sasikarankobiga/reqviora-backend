@@ -726,7 +726,9 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
 
             migrationBuilder.Sql("""
                 CREATE FUNCTION public.reqviora_preserve_business_reference()
-                RETURNS trigger LANGUAGE plpgsql AS $$
+                RETURNS trigger LANGUAGE plpgsql
+                SET search_path = pg_catalog
+                AS $$
                 BEGIN
                     IF NEW."ReferenceNumber" IS DISTINCT FROM OLD."ReferenceNumber" THEN
                         RAISE EXCEPTION 'A business reference cannot be changed' USING ERRCODE = '23514';

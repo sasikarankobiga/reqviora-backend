@@ -20,7 +20,7 @@ public sealed class PostgresDeploymentScriptTests
 
         var script = db.GetService<IMigrator>().GenerateScript(
             "20261126122434_AddPaymentRefundRequests",
-            "20261129100257_AddBusinessReferences",
+            "20261208160000_HardenBusinessReferenceFunctionSearchPath",
             MigrationsSqlGenerationOptions.Idempotent);
         var normalized = script.Replace("\r\n", "\n", StringComparison.Ordinal);
 
@@ -28,6 +28,11 @@ public sealed class PostgresDeploymentScriptTests
         Assert.Contains("CREATE FUNCTION public.reqviora_preserve_business_reference()", normalized,
             StringComparison.Ordinal);
         Assert.Contains("CREATE TRIGGER \"TR_BusinessReferenceImmutable\"", normalized,
+            StringComparison.Ordinal);
+        Assert.Contains("SET search_path = pg_catalog", normalized, StringComparison.Ordinal);
+        Assert.Contains(
+            "ALTER FUNCTION public.reqviora_preserve_business_reference() SET search_path = pg_catalog",
+            normalized,
             StringComparison.Ordinal);
         Assert.DoesNotContain("THEN\n    CREATE FUNCTION", normalized, StringComparison.Ordinal);
         Assert.DoesNotContain("THEN\n    CREATE TRIGGER", normalized, StringComparison.Ordinal);
