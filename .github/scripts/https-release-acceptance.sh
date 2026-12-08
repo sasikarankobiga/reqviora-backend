@@ -79,6 +79,17 @@ preflight="$(curl "${curl_flags[@]}" --request OPTIONS --output /dev/null --dump
 [[ "$preflight" == 204 ]]
 grep -qiE '^access-control-allow-origin: https://localhost:3011[[:space:]]*$' "$work/cors.txt"
 grep -qiE '^access-control-allow-credentials: true[[:space:]]*$' "$work/cors.txt"
+# An unlisted HTTPS origin or a different port must not receive CORS grants.
+for denied_origin in https://untrusted.example.test https://localhost:3012; do
+  curl "${curl_flags[@]}" --request OPTIONS --output /dev/null --dump-header "$work/cors-denied.txt" \
+    --header "Origin: $denied_origin" --header 'Access-Control-Request-Method: POST' \
+    --header 'Access-Control-Request-Headers: content-type,x-csrf-token' "$base/api/auth/browser/refresh"
+  if grep -qiE '^access-control-allow-(origin|credentials):' "$work/cors-denied.txt"; then
+    echo "Unexpected CORS grant to an unlisted origin." >&2
+    exit 1
+  fi
+done
+echo "Exact-origin HTTPS preflight checks passed."
 echo "Isolated PostgreSQL HTTPS acceptance passed (live=$live ready=$ready admin=$is_unauthorized cors=$preflight)."
 
 
