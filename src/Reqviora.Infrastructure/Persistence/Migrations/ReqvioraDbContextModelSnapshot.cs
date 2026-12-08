@@ -109,6 +109,99 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                     b.ToTable("AccountActionTokens");
                 });
 
+            modelBuilder.Entity("Reqviora.Domain.Entities.AccountDeletionCheckpoint", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("ChangedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("PrivacyRequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Step")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PrivacyRequestId", "Step")
+                        .IsUnique();
+
+                    b.ToTable("AccountDeletionCheckpoints");
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.AccountDeletionOwnershipTransfer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<long?>("AcceptedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ChangedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("CreatedUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("CurrentOwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PrivacyRequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RecipientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CurrentOwnerId");
+
+                    b.HasIndex("ProjectId");
+
+                    b.HasIndex("PrivacyRequestId", "ProjectId")
+                        .IsUnique();
+
+                    b.HasIndex("RecipientId", "State");
+
+                    b.ToTable("AccountDeletionOwnershipTransfers");
+                });
+
             modelBuilder.Entity("Reqviora.Domain.Entities.AiJob", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3070,6 +3163,42 @@ namespace Reqviora.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.AccountDeletionCheckpoint", b =>
+                {
+                    b.HasOne("Reqviora.Domain.Entities.PrivacyRequest", null)
+                        .WithMany()
+                        .HasForeignKey("PrivacyRequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Reqviora.Domain.Entities.AccountDeletionOwnershipTransfer", b =>
+                {
+                    b.HasOne("Reqviora.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("CurrentOwnerId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Reqviora.Domain.Entities.PrivacyRequest", null)
+                        .WithMany()
+                        .HasForeignKey("PrivacyRequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Reqviora.Domain.Entities.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Reqviora.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("RecipientId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Reqviora.Domain.Entities.AiJob", b =>

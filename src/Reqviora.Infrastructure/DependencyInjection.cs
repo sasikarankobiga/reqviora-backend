@@ -299,6 +299,8 @@ public static class DependencyInjection
         });
         services.AddScoped<IAiJobRepository, AiJobRepository>();
         services.AddScoped<IAccountDeletionExecutor, PolicyBlockedAccountDeletionExecutor>();
+        services.AddScoped<IAccountDeletionPreflight, AccountDeletionPreflight>();
+        services.AddScoped<AccountDeletionNotifications>();
         services.AddScoped<AccountDeletionProcessor>();
         services.AddScoped<Reqviora.Application.Features.Billing.IProjectCheckoutOrders, Reqviora.Infrastructure.Services.ProjectCheckoutOrders>();
         services.AddScoped<Reqviora.Application.Features.Billing.IPaymentNotificationService, Reqviora.Infrastructure.Services.PaymentNotificationService>();

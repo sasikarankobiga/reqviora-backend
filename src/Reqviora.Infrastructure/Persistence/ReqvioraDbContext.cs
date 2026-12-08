@@ -30,6 +30,8 @@ public class ReqvioraDbContext : DbContext
     public DbSet<AiJob> AiJobs => Set<AiJob>();
     public DbSet<AiUsageAttempt> AiUsageAttempts => Set<AiUsageAttempt>();
     public DbSet<PrivacyRequest> PrivacyRequests => Set<PrivacyRequest>();
+    public DbSet<AccountDeletionCheckpoint> AccountDeletionCheckpoints => Set<AccountDeletionCheckpoint>();
+    public DbSet<AccountDeletionOwnershipTransfer> AccountDeletionOwnershipTransfers => Set<AccountDeletionOwnershipTransfer>();
     public DbSet<RateLimitBucket> RateLimitBuckets => Set<RateLimitBucket>();
     public DbSet<StorageOrphanObservation> StorageOrphanObservations => Set<StorageOrphanObservation>();
     public DbSet<StorageOrphanEvent> StorageOrphanEvents => Set<StorageOrphanEvent>();
@@ -79,6 +81,28 @@ public class ReqvioraDbContext : DbContext
             entity.HasIndex(x => new { x.State, x.ExpiresUnix });
             entity.HasIndex(x => new { x.State, x.ExecuteAfterUnix, x.LeaseExpiresUnix });
             entity.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<AccountDeletionCheckpoint>(entity =>
+        {
+            entity.Property(x => x.Step).HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(x => x.State).HasConversion<string>().HasMaxLength(20).IsRequired();
+            entity.Property(x => x.FailureCode).HasMaxLength(64).IsUnicode(false);
+            entity.Property(x => x.Revision).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.PrivacyRequestId, x.Step }).IsUnique();
+            entity.HasOne<PrivacyRequest>().WithMany().HasForeignKey(x => x.PrivacyRequestId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<AccountDeletionOwnershipTransfer>(entity =>
+        {
+            entity.Property(x => x.State).HasConversion<string>().HasMaxLength(20).IsRequired();
+            entity.Property(x => x.Revision).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.PrivacyRequestId, x.ProjectId }).IsUnique();
+            entity.HasIndex(x => new { x.RecipientId, x.State });
+            entity.HasOne<PrivacyRequest>().WithMany().HasForeignKey(x => x.PrivacyRequestId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne<User>().WithMany().HasForeignKey(x => x.CurrentOwnerId).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne<User>().WithMany().HasForeignKey(x => x.RecipientId).OnDelete(DeleteBehavior.NoAction);
         });
         modelBuilder.Entity<AiUsageAttempt>(entity =>
         {

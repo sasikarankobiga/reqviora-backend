@@ -33,7 +33,9 @@ public sealed partial class AccountDeletionProcessor(
     ReqvioraDbContext db,
     IAccountDeletionExecutor executor,
     IConfiguration configuration,
-    TimeProvider clock)
+    TimeProvider clock,
+    IAccountDeletionPreflight? preflight = null,
+    AccountDeletionNotifications? notifications = null)
 {
     public async Task<bool> ProcessOneAsync(CancellationToken ct)
     {
@@ -48,6 +50,40 @@ public sealed partial class AccountDeletionProcessor(
             .OrderBy(x => x.ExecuteAfterUnix).ThenBy(x => x.CreatedUnix).ThenBy(x => x.Id)
             .FirstOrDefaultAsync(ct);
         if (request is null) return false;
+
+        if (preflight is not null)
+        {
+            var readiness = await preflight.InspectAsync(request.UserId, request.Id, ct);
+            if (request.ApprovedBy is null || request.ApprovedBy == request.UserId || !readiness.CanExecute)
+            {
+                request.State = PrivacyRequestState.Failed;
+                request.Slot = request.Id;
+                request.LastFailureCode = request.ApprovedBy is null || request.ApprovedBy == request.UserId
+                    ? "independent_approval_required"
+                    : Sanitize(readiness.BlockingReasons.FirstOrDefault()) ?? "preflight_blocked";
+                request.LeaseOwner = null;
+                request.LeaseExpiresUnix = null;
+                request.ChangedUnix = now;
+                request.Revision = Guid.NewGuid();
+                db.AuditEvents.Add(new AuditEvent
+                {
+                    UserId = request.UserId,
+                    Method = "POST",
+                    Path = $"/internal/privacy/deletion-preflight-blocked/{request.Id:N}",
+                    StatusCode = 409,
+                    OccurredAt = DateTimeOffset.FromUnixTimeSeconds(now)
+                });
+                try { await db.SaveChangesAsync(ct); }
+                catch (DbUpdateConcurrencyException)
+                {
+                    db.ChangeTracker.Clear();
+                    return false;
+                }
+                if (notifications is not null)
+                    await notifications.SendAsync(request.UserId, "failed", null, ct);
+                return true;
+            }
+        }
 
         var leaseSeconds = Math.Clamp(configuration.GetValue("Privacy:DeletionLeaseSeconds", 300), 30, 3600);
         var leaseOwner = $"{Environment.MachineName}:{Environment.ProcessId}:{Guid.NewGuid():N}";
@@ -112,6 +148,9 @@ public sealed partial class AccountDeletionProcessor(
             OccurredAt = DateTimeOffset.FromUnixTimeSeconds(request.ChangedUnix)
         });
         await db.SaveChangesAsync(ct);
+        if (notifications is not null && request.State is PrivacyRequestState.Completed or PrivacyRequestState.Failed)
+            await notifications.SendAsync(request.UserId,
+                request.State == PrivacyRequestState.Completed ? "completed" : "failed", null, ct);
         return true;
     }
 

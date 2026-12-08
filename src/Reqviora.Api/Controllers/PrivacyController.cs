@@ -15,12 +15,131 @@ namespace Reqviora.Api.Controllers;
 [ApiController, Authorize, Route("api/privacy")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User> passwords,
-    PersonalExport exports, TimeProvider clock, IConfiguration configuration) : ControllerBase
+    PersonalExport exports, TimeProvider clock, IConfiguration configuration,
+    IAccountDeletionPreflight deletionPreflight,
+    AccountDeletionNotifications deletionNotifications) : ControllerBase
 {
     public sealed record ExportBody([Required, StringLength(1024)] string CurrentPassword);
     public sealed record DeleteBody([Required, StringLength(1024)] string CurrentPassword,
         [Required, StringLength(40)] string Confirmation);
     public sealed record TransitionBody(Guid ExpectedRevision);
+    public sealed record OwnershipTransferBody(Guid ProjectId, Guid RecipientId, Guid ExpectedRevision);
+    public sealed record OwnershipTransferReceipt(Guid Id, Guid PrivacyRequestId, Guid ProjectId,
+        Guid CurrentOwnerId, Guid RecipientId, string Status, string ProjectName, DateTimeOffset CreatedAt,
+        DateTimeOffset UpdatedAt, Guid Revision);
+
+    [HttpGet("deletion-readiness")]
+    public async Task<ActionResult<AccountDeletionReadiness>> DeletionReadiness(CancellationToken ct)
+    {
+        var actor = Actor;
+        var requestId = await db.PrivacyRequests.AsNoTracking()
+            .Where(x => x.UserId == actor && x.Kind == PrivacyRequestKind.Deletion && x.Slot == Guid.Empty &&
+                x.ExecutionAttempts == 0 && (x.State == PrivacyRequestState.PendingReview ||
+                    x.State == PrivacyRequestState.ApprovedHold || x.State == PrivacyRequestState.Scheduled))
+            .Select(x => (Guid?)x.Id).SingleOrDefaultAsync(ct);
+        return Ok(await deletionPreflight.InspectAsync(actor, requestId, ct));
+    }
+
+    [HttpPost("deletions/{id:guid}/ownership-transfers")]
+    public async Task<ActionResult<OwnershipTransferReceipt>> ProposeOwnershipTransfer(
+        Guid id, OwnershipTransferBody body, CancellationToken ct)
+    {
+        var actor = Actor;
+        var request = await db.PrivacyRequests.SingleOrDefaultAsync(x => x.Id == id && x.UserId == actor &&
+            x.Kind == PrivacyRequestKind.Deletion && x.Slot == Guid.Empty, ct);
+        if (request is null) return NotFound();
+        if (request.Revision != body.ExpectedRevision || !CanPlan(request))
+            return Conflict(new { code = "privacy_request_changed" });
+        var project = await db.Projects.AsNoTracking().SingleOrDefaultAsync(
+            x => x.Id == body.ProjectId && x.OwnerId == actor, ct);
+        if (project is null)
+            return Problem(statusCode: 409, title: "The project is no longer owned by this account.");
+        if (actor == body.RecipientId || !await EligibleMemberAsync(body.ProjectId, body.RecipientId, ct))
+            return Problem(statusCode: 409, title: "Choose a verified active project member.");
+
+        var now = Now;
+        var plan = await db.AccountDeletionOwnershipTransfers.SingleOrDefaultAsync(
+            x => x.PrivacyRequestId == id && x.ProjectId == body.ProjectId, ct);
+        if (plan is { State: OwnershipTransferPlanState.Accepted } && plan.RecipientId != body.RecipientId)
+            return Conflict(new { code = "ownership_transfer_already_accepted" });
+        if (plan is not null && plan.RecipientId == body.RecipientId && plan.State != OwnershipTransferPlanState.Cancelled)
+            return Ok(ToReceipt(plan, project.Name));
+        if (plan is null)
+        {
+            plan = new AccountDeletionOwnershipTransfer
+            {
+                PrivacyRequestId = id, ProjectId = body.ProjectId, CurrentOwnerId = actor,
+                RecipientId = body.RecipientId, CreatedUnix = now, ChangedUnix = now
+            };
+            db.AccountDeletionOwnershipTransfers.Add(plan);
+        }
+        else if (plan.RecipientId != body.RecipientId || plan.State == OwnershipTransferPlanState.Cancelled)
+        {
+            plan.RecipientId = body.RecipientId;
+            plan.State = OwnershipTransferPlanState.Proposed;
+            plan.AcceptedUnix = null;
+            plan.ChangedUnix = now;
+            plan.Revision = Guid.NewGuid();
+        }
+        request.Revision = Guid.NewGuid();
+        db.AuditEvents.Add(PrivacyReceipt.Audit(actor, id, "ownership-transfer-proposed", 200, now));
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            if (await db.PrivacyRequests.AnyAsync(x => x.Id == id && x.Revision != body.ExpectedRevision, ct))
+                return Conflict(new { code = "privacy_request_changed" });
+            throw;
+        }
+        return Ok(ToReceipt(plan, project.Name));
+    }
+
+    [HttpGet("ownership-transfers/incoming")]
+    public async Task<ActionResult<OwnershipTransferReceipt[]>> IncomingOwnershipTransfers(CancellationToken ct)
+    {
+        var actor = Actor;
+        var plans = await (from plan in db.AccountDeletionOwnershipTransfers.AsNoTracking()
+            join request in db.PrivacyRequests on plan.PrivacyRequestId equals request.Id
+            join project in db.Projects on plan.ProjectId equals project.Id
+            where plan.RecipientId == actor && plan.State == OwnershipTransferPlanState.Proposed &&
+                request.Slot == Guid.Empty && request.ExecutionAttempts == 0 &&
+                (request.State == PrivacyRequestState.PendingReview ||
+                    request.State == PrivacyRequestState.Scheduled || request.State == PrivacyRequestState.ApprovedHold) &&
+                project.OwnerId == plan.CurrentOwnerId &&
+                db.ProjectMembers.Any(x => x.ProjectId == project.Id && x.UserId == actor)
+            orderby plan.CreatedUnix, plan.Id
+            select new { Plan = plan, project.Name }).ToArrayAsync(ct);
+        return Ok(plans.Select(x => ToReceipt(x.Plan, x.Name)).ToArray());
+    }
+
+    [HttpPost("ownership-transfers/{id:guid}/accept")]
+    public async Task<ActionResult<OwnershipTransferReceipt>> AcceptOwnershipTransfer(
+        Guid id, TransitionBody body, CancellationToken ct)
+    {
+        var actor = Actor;
+        var row = await (from transfer in db.AccountDeletionOwnershipTransfers
+            join request in db.PrivacyRequests on transfer.PrivacyRequestId equals request.Id
+            join project in db.Projects on transfer.ProjectId equals project.Id
+            where transfer.Id == id && transfer.RecipientId == actor
+            select new { Plan = transfer, Request = request, project.Name, project.OwnerId }).SingleOrDefaultAsync(ct);
+        if (row is null) return NotFound();
+        var plan = row.Plan;
+        if (plan.State != OwnershipTransferPlanState.Proposed || plan.Revision != body.ExpectedRevision)
+            return Conflict(new { code = "ownership_transfer_changed" });
+        if (row.Request.Slot != Guid.Empty || !CanPlan(row.Request) ||
+            row.OwnerId != plan.CurrentOwnerId || !await EligibleMemberAsync(plan.ProjectId, actor, ct))
+            return Problem(statusCode: 409, title: "This ownership proposal is no longer eligible.");
+        var now = Now;
+        plan.State = OwnershipTransferPlanState.Accepted;
+        plan.AcceptedUnix = now;
+        plan.ChangedUnix = now;
+        plan.Revision = Guid.NewGuid();
+        row.Request.Revision = Guid.NewGuid();
+        db.AuditEvents.Add(PrivacyReceipt.Audit(actor, plan.PrivacyRequestId, "ownership-transfer-accepted", 200, now));
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return Conflict(new { code = "ownership_transfer_changed" }); }
+        return Ok(ToReceipt(plan, row.Name));
+    }
 
     [HttpGet("requests")]
     public async Task<ActionResult<PrivacyReceipt[]>> List([FromQuery, Range(0, 1_000_000)] int offset = 0,
@@ -98,15 +217,24 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
         var request = await db.PrivacyRequests.SingleOrDefaultAsync(x => x.Id == id && x.UserId == actor &&
             x.Kind == PrivacyRequestKind.Deletion, ct);
         if (request is null) return NotFound();
-        if (request.Revision != body.ExpectedRevision ||
-            request.State is not (PrivacyRequestState.PendingReview or PrivacyRequestState.ApprovedHold or PrivacyRequestState.Scheduled))
+        if (request.Revision != body.ExpectedRevision || !CanPlan(request))
             return Conflict(new { code = "privacy_request_changed" });
         request.State = PrivacyRequestState.Cancelled;
         request.Slot = request.Id;
         request.ChangedUnix = Now;
         request.Revision = Guid.NewGuid();
+        var plans = await db.AccountDeletionOwnershipTransfers.Where(x => x.PrivacyRequestId == request.Id &&
+            x.State != OwnershipTransferPlanState.Cancelled).ToArrayAsync(ct);
+        foreach (var plan in plans)
+        {
+            plan.State = OwnershipTransferPlanState.Cancelled;
+            plan.ChangedUnix = request.ChangedUnix;
+            plan.Revision = Guid.NewGuid();
+        }
         db.AuditEvents.Add(PrivacyReceipt.Audit(actor, id, "cancelled", 200, request.ChangedUnix));
-        await db.SaveChangesAsync(ct);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return Conflict(new { code = "privacy_request_changed" }); }
+        await deletionNotifications.SendAsync(actor, "cancelled", null, ct);
         return Ok(PrivacyReceipt.From(request, Now, DeletionExecutionEnabled));
     }
 
@@ -138,6 +266,8 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
             if (existing is null) throw;
             return Ok(PrivacyReceipt.From(existing, Now, DeletionExecutionEnabled));
         }
+        if (request.Kind == PrivacyRequestKind.Deletion)
+            await deletionNotifications.SendAsync(request.UserId, "requested", null, ct);
         return CreatedAtAction(nameof(Get), new { id = request.Id }, PrivacyReceipt.From(request, Now, DeletionExecutionEnabled));
     }
 
@@ -149,6 +279,19 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
 
     private ObjectResult ReauthenticationRequired() =>
         Problem(statusCode: 403, title: "Verify your account and re-enter the current password.");
+
+    private static bool CanPlan(PrivacyRequest request) => request.ExecutionAttempts == 0 &&
+        request.State is PrivacyRequestState.PendingReview or PrivacyRequestState.ApprovedHold or PrivacyRequestState.Scheduled;
+
+    private Task<bool> EligibleMemberAsync(Guid projectId, Guid userId, CancellationToken ct) =>
+        db.ProjectMembers.AnyAsync(x => x.ProjectId == projectId && x.UserId == userId &&
+            (x.Role == ProjectMemberRoles.Viewer || x.Role == ProjectMemberRoles.Editor) &&
+            db.Users.Any(user => user.Id == userId && user.EmailVerified && !user.IsDisabled), ct);
+
+    private static OwnershipTransferReceipt ToReceipt(AccountDeletionOwnershipTransfer row, string projectName) => new(
+        row.Id, row.PrivacyRequestId, row.ProjectId, row.CurrentOwnerId, row.RecipientId,
+        row.State.ToString().ToLowerInvariant(), projectName, DateTimeOffset.FromUnixTimeSeconds(row.CreatedUnix),
+        DateTimeOffset.FromUnixTimeSeconds(row.ChangedUnix), row.Revision);
 
     // The registered production executor is policy-blocked until owner/legal approval.
     private bool DeletionExecutionEnabled => false;

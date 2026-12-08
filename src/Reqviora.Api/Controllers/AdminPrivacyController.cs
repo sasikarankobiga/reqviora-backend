@@ -13,7 +13,8 @@ namespace Reqviora.Api.Controllers;
 
 [ApiController, Authorize(Policy = AuthorizationPolicies.Administrator), Route("api/admin/privacy/deletions")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class AdminPrivacyController(ReqvioraDbContext db, TimeProvider clock, IConfiguration configuration) : ControllerBase
+public sealed class AdminPrivacyController(ReqvioraDbContext db, TimeProvider clock, IConfiguration configuration,
+    Reqviora.Infrastructure.Services.AccountDeletionNotifications deletionNotifications) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<PrivacyReceipt[]>> List([FromQuery, Range(0, 1_000_000)] int offset = 0,
@@ -30,7 +31,15 @@ public sealed class AdminPrivacyController(ReqvioraDbContext db, TimeProvider cl
     }
 
     [HttpPost("{id:guid}/approve"), EnableRateLimiting("authentication")]
-    public async Task<ActionResult<PrivacyReceipt>> Approve(Guid id, PrivacyController.TransitionBody body, CancellationToken ct)
+    public Task<ActionResult<PrivacyReceipt>> Approve(Guid id, PrivacyController.TransitionBody body, CancellationToken ct) =>
+        Review(id, body, approve: true, ct);
+
+    [HttpPost("{id:guid}/reject"), EnableRateLimiting("authentication")]
+    public Task<ActionResult<PrivacyReceipt>> Reject(Guid id, PrivacyController.TransitionBody body, CancellationToken ct) =>
+        Review(id, body, approve: false, ct);
+
+    private async Task<ActionResult<PrivacyReceipt>> Review(
+        Guid id, PrivacyController.TransitionBody body, bool approve, CancellationToken ct)
     {
         var actor = ProjectApiAccess.RequireUserId(User);
         var request = await db.PrivacyRequests.SingleOrDefaultAsync(x => x.Id == id &&
@@ -40,14 +49,22 @@ public sealed class AdminPrivacyController(ReqvioraDbContext db, TimeProvider cl
         if (request.State != PrivacyRequestState.PendingReview || request.Revision != body.ExpectedRevision)
             return Conflict(new { code = "privacy_request_changed" });
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
-        var waitingDays = Math.Clamp(configuration.GetValue("Privacy:DeletionWaitingDays", 30), 1, 90);
-        request.State = PrivacyRequestState.Scheduled;
-        request.ExecuteAfterUnix = checked(now + waitingDays * 86400L);
-        request.ApprovedBy = actor;
+        var waitingDays = Math.Clamp(configuration.GetValue("Privacy:DeletionWaitingDays", 14), 1, 90);
+        request.State = approve ? PrivacyRequestState.Scheduled : PrivacyRequestState.Rejected;
+        if (approve)
+        {
+            request.ExecuteAfterUnix = checked(now + waitingDays * 86400L);
+            request.ApprovedBy = actor;
+        }
+        else request.Slot = request.Id;
         request.ChangedUnix = now;
         request.Revision = Guid.NewGuid();
-        db.AuditEvents.Add(PrivacyReceipt.Audit(actor, id, "approved-waiting", 200, request.ChangedUnix));
-        await db.SaveChangesAsync(ct);
+        db.AuditEvents.Add(PrivacyReceipt.Audit(actor, id,
+            approve ? "approved-waiting" : "deletion-rejected", 200, now));
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return Conflict(new { code = "privacy_request_changed" }); }
+        await deletionNotifications.SendAsync(request.UserId, approve ? "scheduled" : "rejected",
+            request.ExecuteAfterUnix is long after ? DateTimeOffset.FromUnixTimeSeconds(after) : null, ct);
         return Ok(PrivacyReceipt.From(request, request.ChangedUnix, ExecutionEnabled));
     }
 

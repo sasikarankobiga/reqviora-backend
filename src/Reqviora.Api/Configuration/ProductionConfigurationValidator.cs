@@ -71,6 +71,8 @@ public static class ProductionConfigurationValidator
 
         Require(configuration.GetValue("Invitations:ExpirationHours", 72) is >= 1 and <= 720,
             "Invitations:ExpirationHours must be between 1 and 720.");
+        Require(!configuration.GetValue("Privacy:DeletionExecutionEnabled", false),
+            "Destructive account deletion execution is policy-blocked in hosted environments.");
 
         var forwardedHeaders = configuration.GetValue<bool>("ForwardedHeaders:Enabled");
         var trustedProxies = configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [];

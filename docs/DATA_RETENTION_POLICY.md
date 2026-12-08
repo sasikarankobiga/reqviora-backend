@@ -27,15 +27,17 @@ Current workflow:
 1. Verified, enabled user re-enters the password and supplies `DELETE MY ACCOUNT`.
 2. One active deletion slot prevents duplicates.
 3. A different administrator authenticated under the administrator-MFA policy may approve the request.
-4. Approval schedules the request after `Privacy:DeletionWaitingDays` (default 30; bounded 1–90); the user may cancel using the current revision until a worker leases execution.
+4. Approval schedules new requests after `Privacy:DeletionWaitingDays` (approved default 14; bounded 1–90); existing scheduled timestamps are not rewritten. The user may cancel using the current revision until a worker leases execution.
 5. Durable execution records attempts, leases, retry scheduling, completion/failure, sanitized failure codes and audit transitions.
 6. `Privacy:DeletionExecutionEnabled` defaults to false, and the registered production executor is policy-blocked. A second availability check prevents a due request being leased when the production executor cannot execute; enabling the flag alone cannot delete, anonymize or transfer data. Configured retry attempts are clamped to 1–20 (default 5), after which the request enters a terminal `retry_exhausted` state.
 
 Lifecycle tests cover concurrent workers, cancellation racing a lease, recovery after worker restart/lease expiry, blocked execution, and bounded retry exhaustion. An opt-in native PostgreSQL/SQL Server test validates separate-context worker concurrency when `REQVIORA_TEST_POSTGRES` or `REQVIORA_TEST_SQLSERVER` points to an explicitly disposable database; it was skipped locally because neither endpoint was configured.
 
-Required owner/legal decisions before an executor can be designed:
+Guarded executor infrastructure includes readiness checks, explicit ownership-transfer proposals and recipient acceptance, and an isolated session/refresh-token/MCP revocation component with a transactional checkpoint. The component has no call path from the registered executor. Review the [decision register](ACCOUNT_DELETION_IMPLEMENTATION_2026-12-08.md) for open per-table, object and provider rules.
 
-- waiting/cooling-off period and how the user is notified;
+Remaining owner/legal decisions before the executor can be enabled:
+
+- final notification wording, delivery guarantees and support escalation;
 - identity re-verification at execution time;
 - ownership transfer or preservation for shared workspaces/projects;
 - collaborator content and intellectual-property rules;
@@ -43,7 +45,7 @@ Required owner/legal decisions before an executor can be designed:
 - anonymization versus deletion per table/object/provider;
 - provider-side deletion and backup propagation;
 - administrator approval roles, separation of duties and emergency cancellation;
-- retry/idempotency checkpoints, partial-failure recovery and completion evidence;
+- the approved ordering and compensation behavior for guarded cleanup checkpoints;
 - final status visibility and support appeal process.
 
 The orchestration foundation is implemented, but the destructive executor must not be implemented or enabled until every rule above is approved. That later executor requires per-table/object/provider idempotency checkpoints, legal-hold decisions, ownership-transfer enforcement, immutable completion evidence, notification/outbox handling, and disposable-environment recovery tests. Do not enable against the existing Supabase database until staging backup/restore and shared-data cases pass.

@@ -1,6 +1,8 @@
 # Shared project ownership transfer design
 
-Status: design and approval checklist only; no transfer endpoint is enabled.
+Status: non-destructive proposal/acceptance orchestration implemented; ownership mutation remains executor-gated and disabled.
+
+The privacy API can record a transfer proposal for a verified, active existing viewer or editor. The recipient explicitly accepts with a revision token. Cancellation retires proposed and accepted plans atomically. Acceptance records intent while leaving `Project.OwnerId` and memberships in place. Applying a transfer remains policy-blocked.
 
 The current model has one `Project.OwnerId`, optional workspace ownership, `ProjectMember` viewer/editor roles, pending invitations, and many project-scoped documents, requirements, drafts, blueprints, AI jobs, grants, exports, billing records, and audits. Several user relationships are deliberately restrictive. Silently changing `OwnerId` would not define who assumes billing, workspace, consent, provider, or legal responsibilities.
 
@@ -31,8 +33,8 @@ After owner approval of the business rules, a transfer should:
 - Can an administrator initiate/reverse a transfer, and which MFA/separation-of-duty rule applies?
 - How should account deletion choose a replacement owner when multiple eligible members exist?
 
-Until these decisions are approved and covered by native transaction/concurrency tests, account deletion must remain unable to execute for an owner of shared projects.
+Until these decisions are approved and covered by native transaction/concurrency tests, account deletion remains unable to execute for an owner of shared projects even when a recipient has accepted.
 
 ## Deletion/ownership execution guard verification
 
-No ownership-transfer endpoint or executor was added. Account-deletion lifecycle tests verify that the production policy-blocked executor cannot lease a request even with the feature flag set, two workers cannot execute one live lease, cancellation racing a worker lease is revision-safe, expired leases recover after restart, and retry attempts terminate at the configured bound. The opt-in native-provider concurrency test is present but skipped without an explicitly configured disposable PostgreSQL/SQL Server endpoint. These checks strengthen the safety boundary; they do not resolve or approve any transfer rule above.
+Existing lifecycle coverage includes the policy-blocked executor, concurrent workers, cancellation races, lease expiry and bounded retries. Verify proposal authorization, acceptance versus cancellation or rejection, and native-provider concurrency before release.
