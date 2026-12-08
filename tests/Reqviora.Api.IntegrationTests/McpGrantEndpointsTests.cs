@@ -77,6 +77,55 @@ public sealed class McpGrantEndpointsTests
     }
 
     [Fact]
+    public async Task Catalog_requires_authentication_and_only_advertises_read_only_tools()
+    {
+        using var factory = new McpApiFactory();
+        using var anonymous = factory.CreateClient();
+        using var denied = await anonymous.GetAsync("/api/mcp/v1/catalog");
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+
+        using var owner = factory.Authenticated(factory.Owner);
+        using var response = await owner.GetAsync("/api/mcp/v1/catalog");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var catalog = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.True(catalog.RootElement.GetProperty("readOnly").GetBoolean());
+        var names = catalog.RootElement.GetProperty("tools").EnumerateArray()
+            .Select(tool => tool.GetProperty("name").GetString()).ToArray();
+        Assert.Equal(new[] { "reqviora.project.overview", "reqviora.blueprint.current", "reqviora.validation.latest" }, names);
+    }
+
+    [Fact]
+    public async Task Tool_calls_reject_missing_grants_and_unlisted_tools_and_return_bound_validation()
+    {
+        using var factory = new McpApiFactory();
+        var created = await factory.CreateGrantAsync();
+        using var owner = factory.Authenticated(factory.Owner);
+
+        using var missing = await owner.PostAsJsonAsync("/api/mcp/v1/tools/call",
+            new { name = "reqviora.project.overview", projectId = factory.Project.Id });
+        Assert.Equal(HttpStatusCode.Forbidden, missing.StatusCode);
+
+        using var unlisted = new HttpRequestMessage(HttpMethod.Post, "/api/mcp/v1/tools/call")
+        {
+            Content = JsonContent.Create(new { name = "reqviora.project.delete", projectId = factory.Project.Id })
+        };
+        unlisted.Headers.Add("X-MCP-Grant", created.Credential);
+        using var denied = await owner.SendAsync(unlisted);
+        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+
+        using var validation = new HttpRequestMessage(HttpMethod.Post, "/api/mcp/v1/tools/call")
+        {
+            Content = JsonContent.Create(new { name = "reqviora.validation.latest", projectId = factory.Project.Id })
+        };
+        validation.Headers.Add("X-MCP-Grant", created.Credential);
+        using var allowed = await owner.SendAsync(validation);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        using var payload = JsonDocument.Parse(await allowed.Content.ReadAsStringAsync());
+        Assert.Equal(factory.Revision.ValidationRunId, payload.RootElement.GetProperty("id").GetGuid());
+        Assert.True(payload.RootElement.GetProperty("passed").GetBoolean());
+    }
+
+    [Fact]
     public async Task Grant_reads_its_immutable_approved_snapshot_not_a_newer_draft()
     {
         using var factory = new McpApiFactory();

@@ -91,6 +91,7 @@ for denied_origin in https://untrusted.example.test https://localhost:3012; do
 done
 echo "Exact-origin HTTPS preflight checks passed."
 echo "Isolated PostgreSQL HTTPS acceptance passed (live=$live ready=$ready admin=$is_unauthorized cors=$preflight)."
+python3 tools/operations/health_probe.py "$base" --ca-file "$work/localhost.crt"
 
 
 # A second real Kestrel process shares this run's disposable database.
@@ -110,6 +111,39 @@ for _ in {1..30}; do
 done
 [[ "$second_live" == 200 ]]
 [[ "$(curl --cacert "$work/localhost.crt" --silent --max-time 8 --output /dev/null --write-out '%{http_code}' "$second/health/ready")" == 200 ]]
+
+# Bounded native PostgreSQL readiness concurrency sample; no user/provider operations.
+# The trusted fixture CA is used for both processes. Do not infer production capacity.
+python3 - "$work/localhost.crt" <<'PY'
+import concurrent.futures
+import json
+import math
+import ssl
+import sys
+import time
+from urllib.request import urlopen
+
+context = ssl.create_default_context(cafile=sys.argv[1])
+origins = ("https://localhost:5266", "https://localhost:5267")
+
+def sample(index):
+    start = time.perf_counter()
+    with urlopen(origins[index % 2] + "/health/ready", context=context, timeout=8) as response:
+        response.read(65536)
+        if response.status != 200:
+            raise RuntimeError("Native database readiness failed")
+    return (time.perf_counter() - start) * 1000
+
+for concurrency in (4, 8):
+    count = concurrency * 2
+    with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
+        values = sorted(pool.map(sample, range(count)))
+    print(json.dumps({"fixture": "native-postgresql-https-readiness", "concurrency": concurrency,
+                      "requests": count, "successes": len(values),
+                      "p50_ms": round(values[math.ceil(count * 0.5) - 1], 2),
+                      "p95_ms": round(values[math.ceil(count * 0.95) - 1], 2),
+                      "max_ms": round(values[-1], 2)}))
+PY
 
 # Fresh database-clock window avoids any budget consumed by earlier checks.
 REQVIORA_ACCEPTANCE_DB="$database" python3 - "$work/localhost.crt" <<'PY'

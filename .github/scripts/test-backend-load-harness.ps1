@@ -6,10 +6,11 @@ $body = Join-Path $repository 'src/Reqviora.Api/appsettings.json'
 function Assert-ThrowsLike([scriptblock] $Action, [string] $Pattern) {
     try {
         & $Action
-        throw "Expected failure matching '$Pattern'."
     } catch {
         if ($_.Exception.Message -notlike $Pattern) { throw }
+        return
     }
+    throw "Expected failure matching '$Pattern'."
 }
 
 Assert-ThrowsLike {
@@ -26,6 +27,25 @@ Assert-ThrowsLike {
         -BearerTokenEnvironmentVariable 'REQVIORA_INTENTIONALLY_MISSING_PERF_TOKEN' `
         -RequestsPerUser 1 -Concurrency 1 -WarmupRequests 0 | Out-Null
 } '*is empty or missing*'
+
+# Confirm the assertion helper fails if an action unexpectedly succeeds.
+$helperRejectedSuccess = $false
+try {
+    Assert-ThrowsLike {} '*sentinel*'
+} catch {
+    $helperRejectedSuccess = $true
+}
+if (-not $helperRejectedSuccess) { throw 'Assertion helper accepted a successful action.' }
+
+foreach ($overridePath in @('https://example.invalid/test', '//example.invalid/test', 'http://127.0.0.1:2/test', '/health/live#fragment')) {
+    Assert-ThrowsLike {
+        & $harness -BaseUri 'http://127.0.0.1:1' -Path $overridePath `
+            -RequestsPerUser 1 -Concurrency 1 -WarmupRequests 0 | Out-Null
+    } '*Path must resolve to the approved BaseUri origin*'
+}
+Assert-ThrowsLike {
+    & $harness -BaseUri 'http://user@127.0.0.1:1' -RequestsPerUser 1 -Concurrency 1 -WarmupRequests 0 | Out-Null
+} '*BaseUri must not contain user information*'
 
 $result = & $harness -BaseUri 'http://127.0.0.1:1' -Method POST -BodyPath $body `
     -RequestsPerUser 1 -Concurrency 1 -WarmupRequests 0 | ConvertFrom-Json

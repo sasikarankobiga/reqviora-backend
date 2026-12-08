@@ -22,6 +22,17 @@ if (-not $AllowRemoteIsolatedTarget -and -not $BaseUri.IsLoopback) {
     throw 'Non-loopback targets are blocked. Use an explicitly authorized isolated target with -AllowRemoteIsolatedTarget.'
 }
 if ($BaseUri.Scheme -notin @('http', 'https')) { throw 'BaseUri must use HTTP or HTTPS.' }
+if ($BaseUri.UserInfo -or $BaseUri.Fragment) { throw 'BaseUri must not contain user information or a fragment.' }
+# Resolve and validate before reading a body or token. An absolute or network-path
+# reference can otherwise replace the authority of an approved BaseUri.
+$target = [uri]::new($BaseUri, $Path)
+if ($target.Scheme -ne $BaseUri.Scheme -or $target.IdnHost -ne $BaseUri.IdnHost -or
+    $target.Port -ne $BaseUri.Port -or $target.UserInfo -or $target.Fragment) {
+    throw 'Path must resolve to the approved BaseUri origin without user information or a fragment.'
+}
+if (-not $AllowRemoteIsolatedTarget -and -not $target.IsLoopback) {
+    throw 'Non-loopback targets are blocked.'
+}
 if ($Concurrency | Where-Object { $_ -lt 1 -or $_ -gt 500 }) {
     throw 'Each concurrency value must be between 1 and 500.'
 }
@@ -39,7 +50,7 @@ $bearerToken = if ($BearerTokenEnvironmentVariable) {
 if ($BearerTokenEnvironmentVariable -and [string]::IsNullOrWhiteSpace($bearerToken)) {
     throw "Bearer token environment variable '$BearerTokenEnvironmentVariable' is empty or missing."
 }
-if ($bearerToken -and -not $BaseUri.IsLoopback -and $BaseUri.Scheme -ne 'https') {
+if ($bearerToken -and -not $target.IsLoopback -and $target.Scheme -ne 'https') {
     throw 'Bearer authentication requires HTTPS for a non-loopback target.'
 }
 
@@ -50,6 +61,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -75,8 +87,7 @@ public static class BackendLoadRunner
         using var client = Client(timeoutSeconds, Math.Max(1, count));
         for (var i = 0; i < count; i++)
         {
-            using var response = await SendAsync(client, target, method, body, contentType, bearerToken);
-            _ = await response.Content.ReadAsByteArrayAsync();
+            _ = await SendAsync(client, target, method, body, contentType, bearerToken, timeoutSeconds);
         }
     }
 
@@ -105,10 +116,9 @@ public static class BackendLoadRunner
             var request = Stopwatch.StartNew();
             try
             {
-                using var response = await SendAsync(client, target, method, body, contentType, bearerToken);
-                _ = await response.Content.ReadAsByteArrayAsync();
-                statuses.AddOrUpdate((int)response.StatusCode, 1, (_, value) => value + 1);
-                if (!response.IsSuccessStatusCode) Interlocked.Increment(ref errors);
+                var status = await SendAsync(client, target, method, body, contentType, bearerToken, timeoutSeconds);
+                statuses.AddOrUpdate(status, 1, (_, value) => value + 1);
+                if (status < 200 || status >= 300) Interlocked.Increment(ref errors);
             }
             catch
             {
@@ -149,15 +159,20 @@ public static class BackendLoadRunner
             statuses.ToDictionary(pair => pair.Key.ToString(), pair => pair.Value));
     }
 
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, Uri target,
-        string method, string? body, string contentType, string? bearerToken)
+    private static async Task<int> SendAsync(HttpClient client, Uri target,
+        string method, string? body, string contentType, string? bearerToken, int timeoutSeconds)
     {
+        // ResponseHeadersRead alone does not enforce HttpClient.Timeout on body consumption.
+        // Apply one deadline to both headers and body, and drain without buffering the payload.
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         using var request = new HttpRequestMessage(new HttpMethod(method), target);
         if (!string.IsNullOrWhiteSpace(bearerToken))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
         if (body is not null)
             request.Content = new StringContent(body, Encoding.UTF8, contentType);
-        return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        await response.Content.CopyToAsync(Stream.Null, deadline.Token);
+        return (int)response.StatusCode;
     }
 
     private static HttpClient Client(int timeoutSeconds, int maxConnections)
@@ -175,7 +190,6 @@ public static class BackendLoadRunner
 '@
 }
 
-$target = [uri]::new($BaseUri, $Path)
 if ($WarmupRequests -gt 0) {
     $null = [Reqviora.Performance.BackendLoadRunner]::WarmAsync(
         $target, $Method, $body, $ContentType, $bearerToken,
