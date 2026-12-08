@@ -83,16 +83,27 @@ CREATE TABLE IF NOT EXISTS reqviora_review.events
 -- Keep this private schema out of client roles.
 REVOKE ALL ON SCHEMA reqviora_review FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA reqviora_review FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA reqviora_review FROM PUBLIC;
+REVOKE ALL ON ALL ROUTINES IN SCHEMA reqviora_review FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA reqviora_review REVOKE ALL ON TABLES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA reqviora_review REVOKE ALL ON SEQUENCES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA reqviora_review REVOKE ALL ON ROUTINES FROM PUBLIC;
 
 -- Supabase supplies these roles; standalone PostgreSQL may not.
 DO $$
+DECLARE
+    client_role text;
 BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        REVOKE ALL ON SCHEMA reqviora_review FROM anon;
-        REVOKE ALL ON ALL TABLES IN SCHEMA reqviora_review FROM anon;
-    END IF;
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-        REVOKE ALL ON SCHEMA reqviora_review FROM authenticated;
-        REVOKE ALL ON ALL TABLES IN SCHEMA reqviora_review FROM authenticated;
-    END IF;
+    FOREACH client_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role']
+    LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = client_role) THEN
+            EXECUTE format('REVOKE ALL ON SCHEMA reqviora_review FROM %I', client_role);
+            EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA reqviora_review FROM %I', client_role);
+            EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA reqviora_review FROM %I', client_role);
+            EXECUTE format('REVOKE ALL ON ALL ROUTINES IN SCHEMA reqviora_review FROM %I', client_role);
+            EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA reqviora_review REVOKE ALL ON TABLES FROM %I', client_role);
+            EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA reqviora_review REVOKE ALL ON SEQUENCES FROM %I', client_role);
+            EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA reqviora_review REVOKE ALL ON ROUTINES FROM %I', client_role);
+        END IF;
+    END LOOP;
 END $$;

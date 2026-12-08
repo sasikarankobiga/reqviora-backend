@@ -14,11 +14,14 @@ CREATE TABLE IF NOT EXISTS reqviora_review.clarifications (
         OR (answer IS NOT NULL AND revision = 2 AND answered_by IS NOT NULL AND answered_at IS NOT NULL))
 );
 REVOKE ALL ON TABLE reqviora_review.clarifications FROM PUBLIC;
-DO $$ BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        REVOKE ALL ON TABLE reqviora_review.clarifications FROM anon;
-    END IF;
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-        REVOKE ALL ON TABLE reqviora_review.clarifications FROM authenticated;
-    END IF;
+DO $$
+DECLARE
+    client_role text;
+BEGIN
+    FOREACH client_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role']
+    LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = client_role) THEN
+            EXECUTE format('REVOKE ALL ON TABLE reqviora_review.clarifications FROM %I', client_role);
+        END IF;
+    END LOOP;
 END $$;
