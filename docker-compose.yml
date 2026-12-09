@@ -16,6 +16,9 @@ services:
       Smtp__Password: ${SMTP__PASSWORD:?Set SMTP__PASSWORD in .env}
       Smtp__FromAddress: ${SMTP__FROMADDRESS:?Set SMTP__FROMADDRESS in .env}
       Smtp__UseSsl: ${SMTP__USESSL:-true}
+      Smtp__TimeoutSeconds: "${SMTP__TIMEOUTSECONDS:-30}"
+      Smtp__MaxAttempts: "${SMTP__MAXATTEMPTS:-3}"
+      Smtp__BaseRetryMilliseconds: "${SMTP__BASERETRYMILLISECONDS:-250}"
       DataProtection__ApplicationName: REQVIORA
       DataProtection__KeysPath: /var/lib/reqviora/data-protection-keys
       DataProtection__KeyEncryptionMode: Certificate
@@ -30,6 +33,7 @@ services:
       AI__Model: ${AI__MODEL:-gpt-5-mini}
       AI__TranscriptionModel: ${AI__TRANSCRIPTIONMODEL:-gpt-4o-mini-transcribe}
       AI__MaxAttempts: ${AI__MAXATTEMPTS:-3}
+      AI__TimeoutSeconds: "${AI__TIMEOUTSECONDS:-120}"
       AI__BaseRetryMilliseconds: ${AI__BASERETRYMILLISECONDS:-250}
       AI__MaxResponseCharacters: ${AI__MAXRESPONSECHARACTERS:-2000000}
       Stitch__Enabled: ${STITCH__ENABLED:-false}
@@ -58,6 +62,17 @@ services:
       Billing__AppSecret: "${BILLING__APPSECRET:-}"
       Billing__TwoFreeProjectsEnabled: "${BILLING__TWOFREEPROJECTSENABLED:-false}"
       Mcp__Enabled: ${MCP__ENABLED:-false}
+      Privacy__DeletionWaitingDays: "${PRIVACY__DELETIONWAITINGDAYS:-14}"
+      Privacy__DeletionExecutionEnabled: "${PRIVACY__DELETIONEXECUTIONENABLED:-false}"
+      Invitations__ExpirationHours: "${INVITATIONS__EXPIRATIONHOURS:-72}"
+      AIJobs__PollIntervalMilliseconds: "${AIJOBS__POLLINTERVALMILLISECONDS:-1000}"
+      AIJobs__MaxIdlePollIntervalMilliseconds: "${AIJOBS__MAXIDLEPOLLINTERVALMILLISECONDS:-5000}"
+      AIJobs__LeaseSeconds: "${AIJOBS__LEASESECONDS:-180}"
+      AIJobs__MaxAttempts: "${AIJOBS__MAXATTEMPTS:-3}"
+      AIJobs__BaseRetrySeconds: "${AIJOBS__BASERETRYSECONDS:-2}"
+      AIJobs__MaxRetrySeconds: "${AIJOBS__MAXRETRYSECONDS:-60}"
+      AIJobs__MaxPromptCharacters: "${AIJOBS__MAXPROMPTCHARACTERS:-100000}"
+      AIJobs__MaxResultCharacters: "${AIJOBS__MAXRESULTCHARACTERS:-2000000}"
       RateLimiting__Mode: "${RATELIMITING__MODE:-Local}"
       RateLimiting__AiRequestsPerMinute: "${RATELIMITING__AIREQUESTSPERMINUTE:-10}"
       RateLimiting__StitchRequestsPerMinute: "${RATELIMITING__STITCHREQUESTSPERMINUTE:-6}"
