@@ -141,7 +141,11 @@ public static partial class GuidedBuilderValidator
         if (components is not null) ValidateComponents(components, features, theme, issues);
         if (interactions is not null) ValidateInteractions(interactions, components, navigation, features, issues);
         if (document.AiDesignWorkspace is { } workspace) ValidateWorkspace(workspace, components, features, issues);
-        if (document.ReviewPreview is { } review) ValidateReview(review, components, interactions, navigation, features, issues);
+        if (document.ReviewPreview is { } review)
+        {
+            ValidateReview(review, components, interactions, navigation, features, issues);
+            if (requireComplete) ValidatePreviewOwnership(review, components, interactions, navigation, features, issues);
+        }
         if (requireComplete && features is not null)
         {
             // Coverage must come from the saved feature-to-screen graph, not the client review count.
@@ -350,6 +354,49 @@ public static partial class GuidedBuilderValidator
             navigation.Routes.Select(x => x.Id).ToHashSet(), "reviewPreview.navigation");
         if (value.ReadyForApproval && value.CoveredRequirementCount != value.RequirementCount)
             Add(issues, "incomplete_coverage", "reviewPreview.readyForApproval", "Approval readiness requires complete requirement coverage.");
+    }
+
+    // The review preview must refer to the actual saved graph, not merely to existing IDs.
+    // Run these checks at completion so incomplete authoring drafts can still be saved.
+    private static void ValidatePreviewOwnership(ReviewPreviewStep value, ComponentsLayoutStep? components,
+        InteractionsStatesStep? interactions, NavigationStep? navigation, FeaturesScreensStep? features,
+        List<BuilderValidationIssue> issues)
+    {
+        Unique(issues, value.Screens.Select(x => x.ScreenId), "reviewPreview.screens");
+        Unique(issues, value.Navigation.Select(x => x.RouteId), "reviewPreview.navigation");
+
+        if (features is not null)
+            References(issues, value.Screens.Select(x => x.ScreenId),
+                features.Screens.Select(x => x.Id).ToHashSet(StringComparer.Ordinal), "reviewPreview.screens");
+
+        var componentOwners = components?.Components.GroupBy(x => x.Id, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.First().ScreenId, StringComparer.Ordinal);
+        var stateOwners = interactions?.States.GroupBy(x => x.Id, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.First().ScreenId, StringComparer.Ordinal);
+        var routes = navigation?.Routes.GroupBy(x => x.Id, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.First(), StringComparer.Ordinal);
+
+        foreach (var screen in value.Screens)
+        {
+            var path = $"reviewPreview.screens[{screen.ScreenId}]";
+            foreach (var id in screen.ComponentIds)
+                if (id is not null && componentOwners is not null &&
+                    componentOwners.TryGetValue(id, out var owner) && owner != screen.ScreenId)
+                    Add(issues, "preview_component_screen_mismatch", path + ".componentIds",
+                        "Preview component belongs to a different screen.");
+            foreach (var id in screen.StateIds)
+                if (id is not null && stateOwners is not null &&
+                    stateOwners.TryGetValue(id, out var owner) && owner != screen.ScreenId)
+                    Add(issues, "preview_state_screen_mismatch", path + ".stateIds",
+                        "Preview state belongs to a different screen.");
+        }
+
+        foreach (var edge in value.Navigation)
+            if (edge.RouteId is not null && routes is not null &&
+                routes.TryGetValue(edge.RouteId, out var route) &&
+                (route.SourceScreenId != edge.SourceScreenId || route.TargetScreenId != edge.TargetScreenId))
+                Add(issues, "preview_route_mismatch", $"reviewPreview.navigation[{edge.RouteId}]",
+                    "Preview route endpoints must match the saved navigation route.");
     }
 
     private static bool HasCycle(string origin, string current,
