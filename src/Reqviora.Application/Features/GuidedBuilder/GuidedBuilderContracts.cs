@@ -139,7 +139,12 @@ public static partial class GuidedBuilderValidator
         if (navigation is not null) ValidateNavigation(navigation, features, identity, issues);
         if (theme is not null) ValidateTheme(theme, issues);
         if (components is not null) ValidateComponents(components, features, theme, issues);
-        if (interactions is not null) ValidateInteractions(interactions, components, navigation, features, issues);
+        if (interactions is not null)
+        {
+            ValidateInteractions(interactions, components, navigation, features, issues);
+            if (requireComplete && components is not null)
+                ValidateRequiredFieldRecovery(interactions, components, issues);
+        }
         if (document.AiDesignWorkspace is { } workspace) ValidateWorkspace(workspace, components, features, issues);
         if (document.ReviewPreview is { } review)
         {
@@ -312,6 +317,53 @@ public static partial class GuidedBuilderValidator
         {
             References(issues, [transition.FromStateId, transition.ToStateId], stateIds, $"interactionsStates.transitions[{transition.Id}]");
             References(issues, [transition.ActionId], actionIds, $"interactionsStates.transitions[{transition.Id}].actionId");
+        }
+    }
+
+    // Required fields need a visible error state and a modeled recovery path on their screen.
+    // Enforce at completion, allowing authors to save intermediate work.
+    private static void ValidateRequiredFieldRecovery(InteractionsStatesStep value,
+        ComponentsLayoutStep components, List<BuilderValidationIssue> issues)
+    {
+        var owners = components.Components.GroupBy(x => x.Id, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.First().ScreenId, StringComparer.Ordinal);
+        var states = value.States.GroupBy(x => x.Id, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.First(), StringComparer.Ordinal);
+        var actions = value.Actions.GroupBy(x => x.Id, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.First(), StringComparer.Ordinal);
+
+        foreach (var state in value.States)
+            foreach (var componentId in state.VisibleComponentIds)
+                if (componentId is not null && owners.TryGetValue(componentId, out var screenId) &&
+                    screenId != state.ScreenId)
+                    Add(issues, "state_component_screen_mismatch",
+                        $"interactionsStates.states[{state.Id}].visibleComponentIds",
+                        "Visible components must belong to the state's screen.");
+
+        var requiredScreens = value.FormFields.Where(x => x.Required && x.ComponentId is not null &&
+                owners.ContainsKey(x.ComponentId))
+            .Select(x => owners[x.ComponentId]).Distinct(StringComparer.Ordinal);
+        foreach (var screenId in requiredScreens)
+        {
+            var path = $"interactionsStates.states[{screenId}]";
+            var errors = value.States.Where(x => x.ScreenId == screenId && x.Kind == "error").ToArray();
+            if (errors.Length == 0)
+            {
+                Add(issues, "missing_error_state", path, "A screen containing required fields needs an error state.");
+                continue;
+            }
+            foreach (var error in errors)
+            {
+                var hasRecovery = value.Transitions.Any(t => t.FromStateId == error.Id &&
+                    t.ToStateId is not null && states.TryGetValue(t.ToStateId, out var target) &&
+                    target.ScreenId == screenId && target.Kind is "default" or "loading" or "success" &&
+                    t.ActionId is not null && actions.TryGetValue(t.ActionId, out var action) &&
+                    action.ComponentId is not null && owners.TryGetValue(action.ComponentId, out var owner) &&
+                    owner == screenId);
+                if (!hasRecovery)
+                    Add(issues, "missing_error_recovery", $"interactionsStates.states[{error.Id}]",
+                        "An error state needs a recovery action to a default, loading or success state on the same screen.");
+            }
         }
     }
 
