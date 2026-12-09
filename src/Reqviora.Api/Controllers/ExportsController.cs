@@ -44,11 +44,7 @@ public sealed class ExportsController(
         var verified = new List<ExportMetadataResponse>(records.Length);
         foreach (var record in records.OrderByDescending(export => export.CreatedAt))
         {
-            var item = await exports.GetOrCreateAsync(
-                projectId,
-                record.ApprovedRevisionId,
-                UserId,
-                cancellationToken);
+            var item = ProjectExportService.EnsureValid(record, projectId, record.ApprovedRevisionId);
             verified.Add(ProjectApiAccess.ToResponse(item));
         }
 
@@ -98,16 +94,11 @@ public sealed class ExportsController(
                 db.ApprovedRevisions.Where(revision => revision.ProjectId == projectId),
                 export => export.ApprovedRevisionId,
                 revision => revision.Id,
-                (export, _) => new { export.Id, export.ApprovedRevisionId })
+                (export, _) => export)
             .SingleOrDefaultAsync(export => export.Id == exportId, cancellationToken);
         if (identity is null)
             return null;
 
-        var verified = await exports.GetOrCreateAsync(
-            projectId,
-            identity.ApprovedRevisionId,
-            UserId,
-            cancellationToken);
-        return verified.Id == exportId ? verified : null;
+        return ProjectExportService.EnsureValid(identity, projectId, identity.ApprovedRevisionId);
     }
 }
