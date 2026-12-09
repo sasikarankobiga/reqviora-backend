@@ -66,3 +66,27 @@ Never run either command against an unverified shared/production connection.
 - Pending model changes: stop; do not create a blind migration. Identify the entity/configuration difference and generate matching provider migrations only after review.
 - Long locks or timeouts: cancel safely where possible, inspect database activity, restore staging, and redesign the migration. Do not retry destructive DDL blindly.
 - RLS/privilege denial: verify the intended application role and grants. Do not disable RLS to make a test pass.
+
+
+## 09 December 2026 — current PostgreSQL source inventory
+
+At repository baseline `dcacb2e6a97d1d6c7d318ea61adb8704a34c06e8`, 31 PostgreSQL migration source files (excluding designers and the model snapshot) are present. The 28-migration count above is historical, not the current inventory. The latest source migration is `20261208160000_HardenBusinessReferenceFunctionSearchPath`.
+
+The last three migrations after that historical inventory are:
+
+- `20261205052219_AddAccountDeletionExecutionLifecycle`: lifecycle scheduling and execution tracking fields; destructive execution remains policy-blocked.
+- `20261208132208_AddAccountDeletionPreparation`: checkpoint and ownership-transfer tables, indexes, foreign keys, RLS and revocation of API-role grants.
+- `20261208160000_HardenBusinessReferenceFunctionSearchPath`: pins the business-reference trigger function search path to pg_catalog; its downgrade intentionally retains hardening.
+
+Use `tools/database/preflight-postgres-migrations-readonly.sql` on an explicitly authorized target to compare the exact pinned source inventory with EF history. The script reports recorded migrations, unrecorded migrations, unexpected history and gaps; it also inspects recent privacy tables and function settings. Run the existing `tools/database/verify-postgres-security-readonly.sql` for the earlier protected-table checks. Both are metadata-only and do not apply migrations.
+
+Use an approved direct PostgreSQL connection with verified TLS, psql installed, and credentials supplied outside command history and the repository (for example, a protected service/passfile configuration). From the repository root, with that connection already configured:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f tools/database/preflight-postgres-migrations-readonly.sql
+psql -X -v ON_ERROR_STOP=1 -f tools/database/verify-postgres-security-readonly.sql
+```
+
+Stop on absent history, unknown migrations, non-prefix history gaps, incorrect database identity, missing required schema objects, or unexpected security metadata. Recorded history is not proof of schema equivalence. Refresh the pinned inventory when migration files change.
+
+No database update or new EF migration is authorized by this source review. The preflight has not been executed; live history, pending migration count, exact target and backup/restore evidence remain unknown. Do not apply the migration chain until the target, reviewed pending set, backup and required acceptance gates are approved. Keep the existing destructive account-deletion flag disabled.
