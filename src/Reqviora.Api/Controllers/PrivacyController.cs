@@ -106,7 +106,10 @@ public sealed class PrivacyController(ReqvioraDbContext db, IPasswordHasher<User
                 (request.State == PrivacyRequestState.PendingReview ||
                     request.State == PrivacyRequestState.Scheduled || request.State == PrivacyRequestState.ApprovedHold) &&
                 project.OwnerId == plan.CurrentOwnerId &&
-                db.ProjectMembers.Any(x => x.ProjectId == project.Id && x.UserId == actor)
+                request.UserId == plan.CurrentOwnerId && request.Kind == PrivacyRequestKind.Deletion &&
+                db.ProjectMembers.Any(x => x.ProjectId == project.Id && x.UserId == actor &&
+                    (x.Role == ProjectMemberRoles.Viewer || x.Role == ProjectMemberRoles.Editor)) &&
+                db.Users.Any(user => user.Id == actor && user.EmailVerified && !user.IsDisabled)
             orderby plan.CreatedUnix, plan.Id
             select new { Plan = plan, project.Name }).ToArrayAsync(ct);
         return Ok(plans.Select(x => ToReceipt(x.Plan, x.Name)).ToArray());
