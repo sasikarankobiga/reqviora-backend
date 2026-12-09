@@ -9,6 +9,8 @@ public static class ProjectQuota
 {
     public const int FreeLimit = 2;
 
+    public static int RemainingForCount(int projectCount) => Math.Max(0, FreeLimit - projectCount);
+
     public sealed record Allowance(int ProjectCount, int FreeProjectLimit, int FreeProjectsRemaining);
     public sealed record Access(Guid ProjectId, int ProjectNumber, bool Free,
         bool Paid, bool Pending, bool PaymentRequired);
@@ -16,7 +18,7 @@ public static class ProjectQuota
     public static async Task<Allowance> ReadAllowanceAsync(ReqvioraDbContext db, Guid ownerId, CancellationToken ct)
     {
         var count = await db.Projects.AsNoTracking().CountAsync(p => p.OwnerId == ownerId, ct);
-        return new(count, FreeLimit, Math.Max(0, FreeLimit - count));
+        return new(count, FreeLimit, RemainingForCount(count));
     }
 
     public static async Task<Access?> ReadAccessAsync(ReqvioraDbContext db, Guid projectId,

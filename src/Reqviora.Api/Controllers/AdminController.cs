@@ -5,18 +5,23 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Reqviora.Domain.Entities;
 using Reqviora.Infrastructure.Persistence;
+using Reqviora.Infrastructure.Services;
 
 namespace Reqviora.Api.Controllers;
 
 [ApiController, Authorize(Policy = "Administrator"), Route("api/admin")]
-public sealed class AdminController(ReqvioraDbContext db, TimeProvider clock) : ControllerBase
+public sealed class AdminController(ReqvioraDbContext db, TimeProvider clock, IConfiguration configuration) : ControllerBase
 {
     public sealed record PageResponse<T>(int Page, int PageSize, int Total, IReadOnlyList<T> Items);
     public sealed record AdminDashboardResponse(int Users, int DisabledUsers, int Projects, int Workspaces,
         int PendingAiJobs, int AuditEventsLast24Hours, int FailedLoginsLast24Hours);
     public sealed record AdminUserResponse(Guid Id, string Email, string DisplayName, bool EmailVerified,
         bool MfaEnabled, bool IsDisabled, DateTimeOffset? DisabledAt, string? DisabledReason,
-        string Role, int SessionVersion, int ProjectCount = 0);
+        string Role, int SessionVersion, int ProjectCount = 0, bool QuotaEnforcementEnabled = false)
+    {
+        public int FreeProjectLimit => ProjectQuota.FreeLimit;
+        public int FreeProjectsRemaining => ProjectQuota.RemainingForCount(ProjectCount);
+    }
     // The general administration directory is intentionally metadata-only. Project content,
     // owner contact details, drafts, snapshots, and exports require a separately audited
     // support workflow and must never be returned by a directory endpoint.
@@ -74,13 +79,15 @@ public sealed class AdminController(ReqvioraDbContext db, TimeProvider clock) : 
         if (status == "enabled") query = query.Where(user => !user.IsDisabled);
         if (status == "disabled") query = query.Where(user => user.IsDisabled);
         var total = await query.CountAsync(ct);
+        var enforcementEnabled = configuration.GetValue("Billing:TwoFreeProjectsEnabled", false);
         var items = await query.OrderBy(user => user.NormalizedEmail)
             .Skip((page - 1) * pageSize).Take(pageSize)
             .Select(user => new AdminUserResponse(user.Id, user.Email, user.DisplayName, user.EmailVerified,
                 user.MfaEnabled, user.IsDisabled, user.DisabledAt, user.DisabledReason,
                 user.RoleId == null ? "User" : db.Roles.Where(role => role.Id == user.RoleId)
                     .Select(role => role.Name).SingleOrDefault() ?? "User",
-                user.SessionVersion, db.Projects.Count(project => project.OwnerId == user.Id)))
+                user.SessionVersion, db.Projects.Count(project => project.OwnerId == user.Id),
+                enforcementEnabled))
             .ToArrayAsync(ct);
         return Ok(new PageResponse<AdminUserResponse>(page, pageSize, total, items));
     }
@@ -226,13 +233,17 @@ public sealed class AdminController(ReqvioraDbContext db, TimeProvider clock) : 
             revisions.GetValueOrDefault(row.Id))).ToArray();
     }
 
-    private async Task<AdminUserResponse> UserResponseAsync(Guid userId, CancellationToken ct) =>
-        await db.Users.AsNoTracking().Where(user => user.Id == userId)
+    private async Task<AdminUserResponse> UserResponseAsync(Guid userId, CancellationToken ct)
+    {
+        var enforcementEnabled = configuration.GetValue("Billing:TwoFreeProjectsEnabled", false);
+        return await db.Users.AsNoTracking().Where(user => user.Id == userId)
             .Select(user => new AdminUserResponse(user.Id, user.Email, user.DisplayName, user.EmailVerified,
                 user.MfaEnabled, user.IsDisabled, user.DisabledAt, user.DisabledReason,
                 user.RoleId == null ? "User" : db.Roles.Where(role => role.Id == user.RoleId)
                     .Select(role => role.Name).SingleOrDefault() ?? "User",
-                user.SessionVersion, db.Projects.Count(project => project.OwnerId == user.Id))).SingleAsync(ct);
+                user.SessionVersion, db.Projects.Count(project => project.OwnerId == user.Id),
+                enforcementEnabled)).SingleAsync(ct);
+    }
 
     private Guid RequireUserId() => Guid.TryParse(
         User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var id)
