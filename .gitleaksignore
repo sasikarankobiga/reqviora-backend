@@ -18,3 +18,7 @@ d4367117cd30440c95dd994b7cb7907235c2eeed:docs/PRIVACY_POLICY_DRAFT.md:generic-ap
 
 # generic-api-key; corrected privacy-policy credential-storage prose, not a credential.
 3435829ad5dd309d3b039f63053c228986888ad4:docs/PRIVACY_POLICY_DRAFT.md:generic-api-key:12
+
+# generic-api-key; historical request concurrency UUIDs, replaced with placeholders in b7556d2.
+6730b68266a82c359b85326b15fc742fb75d5f97:docs/V10_FRONTEND_API_INTEGRATION_GUIDE.md:generic-api-key:71
+6730b68266a82c359b85326b15fc742fb75d5f97:docs/V10_FRONTEND_API_INTEGRATION_GUIDE.md:generic-api-key:103
