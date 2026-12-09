@@ -285,7 +285,23 @@ public sealed class ProjectDocumentsController(ReqvioraDbContext db, IFileStorag
         }
 
         db.ProjectDocuments.Add(document);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            db.Entry(document).State = EntityState.Detached;
+            // A concurrent upload can win the unique project/hash constraint
+            // after the earlier duplicate check. Only report a duplicate when
+            // a different persisted document actually owns that hash.
+            if (await db.ProjectDocuments.AsNoTracking().AnyAsync(
+                item => item.ProjectId == projectId && item.Id != document.Id &&
+                    item.Sha256 == document.Sha256, ct))
+                return Problem(statusCode: StatusCodes.Status409Conflict, title: "This document was already uploaded.");
+
+            throw;
+        }
         return Created(
             $"/api/projects/{projectId}/documents/{document.Id}",
             new DocumentUploadResponse(
