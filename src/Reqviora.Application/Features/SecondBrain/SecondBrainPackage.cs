@@ -33,6 +33,15 @@ public static class SecondBrainPackageBuilder
         "asset-manifest.json", "project.json"
     ];
 
+    private static readonly string[] LegacyReferenceNames =
+    [
+        "README.md", "project-overview.md", "goals-and-success-criteria.md", "audience-and-roles.md",
+        "scope-and-constraints.md", "feature-catalog.md", "business-rules-and-acceptance.md", "screen-specifications.md",
+        "feature-screen-mapping.md", "navigation-and-journeys.md", "design-tokens.md", "components-and-layout.md",
+        "interactions-and-states.md", "accessibility-requirements.md", "decision-register.md", "open-questions.md",
+        "validation-report.md", "implementation-checklist.md", "project.json"
+    ];
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -62,19 +71,27 @@ public static class SecondBrainPackageBuilder
         return new(manifestJson, bytes, Hash(bytes));
     }
 
-    public static bool Verify(SecondBrainPackage package, Guid projectId, Guid revisionId)
+    public static bool Verify(SecondBrainPackage package, Guid projectId, Guid revisionId,
+        string expectedGeneratorVersion = GeneratorVersion)
     {
-        if (!string.Equals(Hash(package.Archive), package.ArchiveSha256, StringComparison.Ordinal))
+        var inventory = expectedGeneratorVersion switch
+        {
+            "1.0.0" => LegacyReferenceNames,
+            GeneratorVersion => ReferenceNames,
+            _ => null
+        };
+        if (inventory is null ||
+            !string.Equals(Hash(package.Archive), package.ArchiveSha256, StringComparison.Ordinal))
             return false;
 
         try
         {
             var manifest = JsonSerializer.Deserialize<SecondBrainManifest>(package.ManifestJson, Json);
             if (manifest is null || manifest.Format != ManifestFormat || manifest.SchemaVersion != "1.0.0" ||
-                manifest.GeneratorVersion != GeneratorVersion || manifest.ApprovalStatus != "approved" ||
+                manifest.GeneratorVersion != expectedGeneratorVersion || manifest.ApprovalStatus != "approved" ||
                 manifest.ProjectId != projectId || manifest.RevisionId != revisionId ||
-                manifest.ReferenceCount != ReferenceNames.Length || manifest.Files is null ||
-                !manifest.Files.Select(file => file?.Path).SequenceEqual(ReferenceNames, StringComparer.Ordinal))
+                manifest.ReferenceCount != inventory.Length || manifest.Files is null ||
+                !manifest.Files.Select(file => file?.Path).SequenceEqual(inventory, StringComparer.Ordinal))
             {
                 return false;
             }
@@ -82,7 +99,7 @@ public static class SecondBrainPackageBuilder
             using var stream = new MemoryStream(package.Archive, writable: false);
             using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
             if (!archive.Entries.Select(entry => entry.FullName).SequenceEqual(
-                ReferenceNames.Append(ManifestPath), StringComparer.Ordinal))
+                inventory.Append(ManifestPath), StringComparer.Ordinal))
             {
                 return false;
             }
