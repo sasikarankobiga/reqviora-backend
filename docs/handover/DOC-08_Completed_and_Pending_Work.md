@@ -105,3 +105,36 @@ No existing features or security controls have been removed. Separate, previousl
 Latest reviewed frontend commit: `5872b83`.
 
 Runtime testing and production acceptance are outside the current development scope.
+
+
+## Second Brain development update — 09 December 2026
+
+**Status: Reopened by user; planned source-level improvement cycle delivered. Product sign-off and runtime acceptance remain open.** This update supersedes the earlier Second Brain HOLD entries for this workstream only.
+
+Reviewed code baselines before this documentation update:
+- Backend develop: [b76c0a7](https://github.com/sasikarankobiga/reqviora-backend/commit/b76c0a70b95f1d783f9ebe1021c4723b4925b0a9).
+- Frontend develop: [efbfa4c](https://github.com/sasikarankobiga/reqviora-frontend/commit/efbfa4c60a06a69ee4a22dd5af91d64f03d42c4d).
+
+| Item | Source changes delivered | Evidence |
+| --- | --- | --- |
+| SB-01 | Derive guided-builder requirement coverage from saved feature-to-screen mappings and compare the reported count at completion. | [f705eca](https://github.com/sasikarankobiga/reqviora-backend/commit/f705ecaef9f820071fee864ec7dd3c70f501a969) |
+| SB-02 | Verify the concurrent export winner before recording successful integrity diagnostics. | [38769a3](https://github.com/sasikarankobiga/reqviora-backend/commit/38769a35034e72bf44566189f8e185a896bbf905) |
+| SB-03 | Validate review preview screen, component, state and route references against the saved graph at completion. | [fa2e267](https://github.com/sasikarankobiga/reqviora-backend/commit/fa2e267320c8f00b06b9c3a915bdfa12f418c60f) |
+| SB-04 | Require error states and same-screen recovery paths for required form fields at completion; check state component ownership. | [b76c0a7](https://github.com/sasikarankobiga/reqviora-backend/commit/b76c0a70b95f1d783f9ebe1021c4723b4925b0a9) |
+| SB-05 | Add component removal impact confirmation and update behavior target references on rename. | [705f937](https://github.com/sasikarankobiga/reqviora-frontend/commit/705f93746e6d64a1445e02b47bae3d394dc9d29e) |
+| SB-06 | Expose existing studio-v8.0 stage remapping in the builder; retain the existing review section handling. | [e4d4eb5](https://github.com/sasikarankobiga/reqviora-frontend/commit/e4d4eb5e2a095cd015685b5c4cfa13b6b7a12a8a), [6897e09](https://github.com/sasikarankobiga/reqviora-frontend/commit/6897e09d5f0f128ca20f1f2610c9640352c58d2b) |
+| SB-07 | Align client package inventory and metadata checks with generator 1.1.0 while retaining strict 1.0.0 parser support. | [8593a18](https://github.com/sasikarankobiga/reqviora-frontend/commit/8593a1881f75677dea8764a281317f9a9daa72d2), [efbfa4c](https://github.com/sasikarankobiga/reqviora-frontend/commit/efbfa4c60a06a69ee4a22dd5af91d64f03d42c4d) |
+| SB-08 | Record source evidence and outstanding acceptance conditions in this handover. | This documentation update |
+
+The runtime generator is 1.1.0 with 24 reference files plus manifest.json; the client also recognizes the earlier 1.0.0 inventory of 19 reference files plus manifest. Manifest schema remains 1.0.0. The separate 19-reference engineering handoff in docs/second-brain is a historical hashed documentation snapshot, not the runtime export inventory. It is intentionally unchanged.
+
+### Unresolved scope and verification
+
+- The eight-stage UI and current PostgreSQL implementation are observed baselines, not a substitute for formal approval of the open product decisions in docs/second-brain.
+- Screen/feature coverage checks are not full action-level traceability. Full requirement-level edit impact analysis, all editor deletion paths, migration rollback and unknown legacy versions are not established by these changes.
+- The required-field recovery rule is a new completion-time constraint; existing drafts may require corrections. Frontend generation of compatible recovery structures and all current API contracts have not been fully verified.
+- Historical generator 1.0.0 parsing is supported on the client, but retrieval of historical export IDs through the current backend has not been established.
+- No manual tests, build, runtime acceptance, database migrations or deployment were performed in this improvement cycle. Automatic repository CI may run on push; its result is not claimed here.
+- The original 12 candidate business rules and all release gates are not signed off. Do not equate delivery of SB-01 through SB-08 with full product acceptance.
+
+Other reopened workstreams (OCR, ClamAV, database migrations, production configuration, hosting and backups) still require their own implementation/configuration and approvals. Destructive account deletion remains policy-blocked. No changes to these operational systems were made by this Second Brain cycle.
