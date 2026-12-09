@@ -142,10 +142,67 @@ public sealed partial class LiveInputProviderAcceptanceTests
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(150));
         try { await operation(deadline.Token); }
-        catch (Exception)
+        catch (Exception failure)
         {
-            // Never include raw responses, URLs, email addresses, credentials or inner exceptions.
-            throw new XunitException(stage + ": FAIL (provider request or acceptance validation failed)");
+            // Only fixed categories and explicitly bounded HTTP status codes are
+            // reported. Never include provider bodies, URLs, credentials or
+            // exception messages, including inner exceptions.
+            throw new XunitException(stage + ": FAIL (" + SafeFailureCategory(failure) + ")");
         }
+    }
+
+    private static string SafeFailureCategory(Exception failure)
+    {
+        if (failure is ExternalProviderException provider)
+        {
+            var code = provider.Code;
+            foreach (var prefix in new[] { "TRANSCRIPTION", "OCR" })
+            {
+                var httpPrefix = prefix + "_HTTP_";
+                if (code.StartsWith(httpPrefix, StringComparison.Ordinal) &&
+                    code.Length == httpPrefix.Length + 3 &&
+                    int.TryParse(code.AsSpan(httpPrefix.Length), out var status) &&
+                    status is >= 100 and <= 599)
+                    return prefix + "_HTTP_" + status;
+                foreach (var suffix in new[] { "_TIMEOUT", "_UNAVAILABLE", "_RETRY_LIMIT",
+                    "_INVALID_RESPONSE", "_EMPTY_RESPONSE", "_RESPONSE_TOO_LARGE" })
+                    if (code == prefix + suffix)
+                        return prefix + suffix;
+            }
+            return "PROVIDER_FAILURE";
+        }
+        return failure switch
+        {
+            OperationCanceledException => "DEADLINE_OR_CANCELLATION",
+            InvalidDataException => "ACCEPTANCE_CONTENT_MISMATCH",
+            ArgumentException => "INPUT_OR_METADATA_VALIDATION",
+            InvalidOperationException => "CONFIGURATION_OR_STATE",
+            IOException => "FIXTURE_OR_IO_FAILURE",
+            HttpRequestException => "TRANSPORT_FAILURE",
+            _ => "UNCLASSIFIED_FAILURE"
+        };
+    }
+
+    [Theory]
+    [InlineData("TRANSCRIPTION_HTTP_401", "TRANSCRIPTION_HTTP_401")]
+    [InlineData("TRANSCRIPTION_HTTP_429", "TRANSCRIPTION_HTTP_429")]
+    [InlineData("TRANSCRIPTION_INVALID_RESPONSE", "TRANSCRIPTION_INVALID_RESPONSE")]
+    [InlineData("OCR_TIMEOUT", "OCR_TIMEOUT")]
+    [InlineData("TRANSCRIPTION_HTTP_401_PRIVATE", "PROVIDER_FAILURE")]
+    [InlineData("UNRECOGNIZED_PRIVATE_CODE", "PROVIDER_FAILURE")]
+    public void Provider_failure_category_never_includes_raw_diagnostics(string code, string expected)
+    {
+        var failure = new ExternalProviderException(code, "private provider detail",
+            new InvalidOperationException("private inner detail"));
+        Assert.Equal(expected, SafeFailureCategory(failure));
+    }
+
+    [Fact]
+    public void Acceptance_content_mismatch_is_distinct_from_provider_failure()
+    {
+        Assert.Equal("ACCEPTANCE_CONTENT_MISMATCH",
+            SafeFailureCategory(new InvalidDataException("private transcript")));
+        Assert.Equal("INPUT_OR_METADATA_VALIDATION",
+            SafeFailureCategory(new ArgumentException("private input")));
     }
 }
