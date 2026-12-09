@@ -23,7 +23,20 @@ public sealed class OpenAiCompatibleVoiceTranscriber(
         var format = ResolveFormat(value.TranscriptionModel, value.TranscriptionResponseFormat);
         var language = request.LanguageCode.StartsWith("ta", StringComparison.Ordinal) ? "ta" : "en";
         using var buffer = new MemoryStream();
-        await audioContent.CopyToAsync(buffer, cancellationToken);
+        var chunk = new byte[81920];
+        while (true)
+        {
+            // Read at most the declared remaining size plus one byte so
+            // inconsistent storage content cannot cause unbounded buffering.
+            var remaining = request.SizeBytes - buffer.Length;
+            var count = remaining >= chunk.Length ? chunk.Length : (int)remaining + 1;
+            var read = await audioContent.ReadAsync(chunk.AsMemory(0, count), cancellationToken);
+            if (read == 0)
+                break;
+            if (read > remaining)
+                throw new ArgumentException("Audio size does not match its metadata.", nameof(audioContent));
+            buffer.Write(chunk, 0, read);
+        }
         if (buffer.Length != request.SizeBytes)
             throw new ArgumentException("Audio size does not match its metadata.", nameof(audioContent));
         var bytes = buffer.ToArray();
