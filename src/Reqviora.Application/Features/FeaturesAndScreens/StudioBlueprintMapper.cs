@@ -97,6 +97,16 @@ public static class StudioBlueprintMapper
             if (!ruleKeys.Add((screenId, label, behavior == "Navigate" ? "route" : "behavior")))
                 throw new ArgumentException("Duplicate Studio interaction.");
             if (behavior == "No action") continue;
+            if (behavior is "Show / hide" or "Enable / disable")
+            {
+                // Empty or absent legacy targets refer to the source itself.
+                // Explicit targets must resolve to a component on this screen.
+                if (rule.TryGetProperty("target", out var behaviorTarget) &&
+                    (behaviorTarget.ValueKind != JsonValueKind.String ||
+                     (behaviorTarget.GetString() is { Length: > 0 } targetLabel &&
+                      !elementIds.ContainsKey((screenId, targetLabel)))))
+                    throw new ArgumentException("Studio behavior target component is missing from its screen.");
+            }
             var actionId = Stable("ACT", screenId, label, behavior);
             if (behavior == "Navigate")
             {
