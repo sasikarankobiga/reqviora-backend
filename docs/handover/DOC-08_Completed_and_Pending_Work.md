@@ -1,5 +1,26 @@
 # DOC-08 — Completed and pending work report
 
+## Current academic submission scope decision — 09 December 2026
+
+This decision supersedes historical scope/hold entries below where inconsistent. Source implementation, academic submission acceptance, and production activation are distinct.
+
+| Workstream | Academic submission disposition | Production disposition |
+| --- | --- | --- |
+| OCR hosted live verification | **DEFERRED — Future Production Activation** | Approved private TLS gateway, credentials and target-environment OCR acceptance remain outstanding. |
+| ClamAV target activation | **DEFERRED — Future Production Activation** | Approved scanner installation, connectivity, signature freshness and target-environment acceptance remain outstanding. |
+| OCR and antivirus source, configuration and isolated CI | Retained, required existing tests remain enabled | No claim of live service availability. |
+| File security | Mandatory, unchanged | Infected files are rejected; unavailable required scanning fails closed. Do not disable RequireAntivirus to facilitate a demo. |
+| Voice | Open: live English/Tamil acceptance must pass | Diagnose the previously failed English live request; do not substitute a mock result. |
+| Second Brain | Continue implementation and independent acceptance | Advisory impact view is not explicit assignment or automatic propagation. |
+| Billing | Dummy mode retained | Real payment excluded. |
+| Hosting | HOLD | No deployment or activation authorized. |
+
+When OCR or required scanning is unavailable, the application must display service-unavailable guidance and must not report successful upload or OCR. Existing consent, authorization, scanning, upload and automated security checks are preserved. Use text entry or previously approved material for a demonstration where live upload is unavailable; never bypass the scanner.
+
+Evidence: backend `057565bad2f6cd61236bad7d72a693e0c5077149` passed [push CI](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/48331084639) and [PR CI](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/48331437619). These results predate this documentation-only scope update. Earlier isolated OCR and ClamAV checks remain valid for their tested baseline, not live activation. The final exact-head frontend, backend and paired checks, independent reviews, unresolved voice acceptance and required manual submission acceptance still gate a final sign-off. Production readiness remains unverified.
+
+
+
 **Version:** 1.1 | **Date:** 09 December 2026 | **Status:** Submission verification with open operational and policy gates.
 
 ## Continuation — live voice failure diagnostics
