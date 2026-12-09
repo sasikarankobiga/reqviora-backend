@@ -278,6 +278,11 @@ public static partial class GuidedBuilderValidator
             if (component.ParentId is { } parentId && components.TryGetValue(parentId, out var parent) &&
                 (!parent.ChildIds.Contains(component.Id) || parent.ScreenId != component.ScreenId))
                 Add(issues, "inconsistent_hierarchy", $"componentsLayout.components[{component.Id}].parentId", "Parent and child references must be reciprocal and belong to the same screen.");
+            foreach (var childId in component.ChildIds)
+                if (childId is not null && components.TryGetValue(childId, out var child) &&
+                    (child.ParentId != component.Id || child.ScreenId != component.ScreenId))
+                    Add(issues, "inconsistent_hierarchy", $"componentsLayout.components[{component.Id}].childIds",
+                        "Parent and child references must be reciprocal and belong to the same screen.");
             if (component.Protected && component.EditableProperties.Count != 0) Add(issues, "protected_editable", $"componentsLayout.components[{component.Id}]", "Protected components cannot expose editable properties.");
             if (component.Layout.Columns <= 0) Add(issues, "invalid_layout", $"componentsLayout.components[{component.Id}].layout.columns", "Layout columns must be positive.");
             if (theme is not null && !theme.Spacing.ContainsKey(component.Layout.GapToken))
@@ -286,7 +291,7 @@ public static partial class GuidedBuilderValidator
                 if (theme is not null && !theme.Breakpoints.Any(x => x.Name == breakpoint)) Add(issues, "unknown_breakpoint", $"componentsLayout.components[{component.Id}].responsiveLayouts.{breakpoint}", "Responsive layout references an unknown breakpoint.");
         }
         foreach (var component in value.Components)
-            if (HasCycle(component.Id, component.Id, components, [])) Add(issues, "component_cycle", $"componentsLayout.components[{component.Id}]", "Component hierarchy contains a cycle.");
+            if (HasCycle(component.Id, components)) Add(issues, "component_cycle", $"componentsLayout.components[{component.Id}]", "Component hierarchy contains a cycle.");
     }
 
     private static void ValidateInteractions(InteractionsStatesStep value, ComponentsLayoutStep? components,
@@ -451,13 +456,23 @@ public static partial class GuidedBuilderValidator
                     "Preview route endpoints must match the saved navigation route.");
     }
 
-    private static bool HasCycle(string origin, string current,
-        IReadOnlyDictionary<string, BuilderComponent> components, HashSet<string> visited)
+    private static bool HasCycle(string origin, IReadOnlyDictionary<string, BuilderComponent> components)
     {
-        if (!visited.Add(current)) return current == origin;
-        if (!components.TryGetValue(current, out var component)) return false;
-        foreach (var child in component.ChildIds)
-            if (child == origin || HasCycle(origin, child, components, new HashSet<string>(visited))) return true;
+        // Determine whether this component belongs to a cycle. Visit each reachable
+        // node once rather than recursively copying path sets for every edge.
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<string>();
+        pending.Push(origin);
+        while (pending.Count > 0)
+        {
+            var current = pending.Pop();
+            if (!visited.Add(current) || !components.TryGetValue(current, out var component)) continue;
+            foreach (var child in component.ChildIds)
+            {
+                if (child == origin) return true;
+                if (!visited.Contains(child)) pending.Push(child);
+            }
+        }
         return false;
     }
 

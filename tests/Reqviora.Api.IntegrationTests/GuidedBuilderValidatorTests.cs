@@ -41,6 +41,32 @@ public sealed class GuidedBuilderValidatorTests
         Assert.Equal("invalid_structure", issue.Code);
     }
 
+    [Fact]
+    public void Parent_child_links_must_be_reciprocal_on_the_same_screen()
+    {
+        var parent = Component("PARENT", "", ["CHILD"], new Dictionary<string, string>()) with { ParentId = null };
+        var child = Component("CHILD", "PARENT", [], new Dictionary<string, string>());
+        var registry = new BuilderComponentDefinition("Container", ["default"], ["label"], true);
+
+        var valid = new GuidedBuilderDocument(GuidedBuilderValidator.CurrentVersion,
+            ComponentsLayout: new ComponentsLayoutStep([registry], [parent, child]));
+        Assert.Empty(GuidedBuilderValidator.Validate(valid, false));
+
+        var missingParent = valid with
+        {
+            ComponentsLayout = new ComponentsLayoutStep([registry], [parent, child with { ParentId = null }])
+        };
+        Assert.Contains(GuidedBuilderValidator.Validate(missingParent, false),
+            x => x.Code == "inconsistent_hierarchy" && x.Path == "componentsLayout.components[PARENT].childIds");
+
+        var wrongScreen = valid with
+        {
+            ComponentsLayout = new ComponentsLayoutStep([registry], [parent, child with { ScreenId = "SCR-2" }])
+        };
+        Assert.Contains(GuidedBuilderValidator.Validate(wrongScreen, false),
+            x => x.Code == "inconsistent_hierarchy" && x.Path == "componentsLayout.components[PARENT].childIds");
+    }
+
     private static BuilderComponent Component(string id, string parent, IReadOnlyList<string> children,
         IReadOnlyDictionary<string, string> properties) => new(id, "SCR-1", "Container", "default",
         parent, children, properties, new BuilderLayout("stack", 1, "sm", null),
