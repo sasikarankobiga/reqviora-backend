@@ -12,7 +12,32 @@ REQVIORA's preferred free OCR path is the private self-hosted Tesseract gateway 
 
 ## Run with the bundled container
 
-Create a locally trusted TLS certificate/key and a random token outside the repository, then configure the OCR compose service. The API uses the same secret as `OCR__ApiKey` and the gateway URL as `OCR__Endpoint`:
+Choose one topology; the standalone gateway and root API compose projects do not automatically share a Docker network.
+
+### Containerized API (opt-in integration)
+
+The root `docker-compose.ocr.yml` overlay adds the gateway to a private internal network shared with the API, without publishing the OCR port to the host. The API retains its existing default network for database and external provider access.
+
+Prepare these values in the deployment environment or a protected environment file outside the repository:
+
+- `OCR_GATEWAY_TOKEN`: cryptographically random token of at least 32 UTF-8 bytes, shared by API and gateway.
+- `OCR_TLS_CERT_FILE` and `OCR_TLS_KEY_FILE`: absolute paths to the server certificate chain and private key. The certificate must have DNS SAN `ocr-gateway`. Make the mounted files readable by the gateway container UID 10001; restrict the private key to authorized readers, never make it world-readable.
+- `OCR_CA_BUNDLE_FILE`: absolute path to a PEM trust bundle readable by the non-root API container. Include the normal system/public trust roots as well as the issuing private CA, if used, so other HTTPS providers remain trusted. This is a public certificate bundle, not a private key.
+- All existing required root compose settings, including database, authentication, SMTP and data protection configuration, must be provisioned separately.
+
+From the repository root, on an approved Docker-capable deployment machine, the opt-in command is:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.ocr.yml up -d --build
+```
+
+This command starts the root stack (including its PostgreSQL and ClamAV services); do not use it against an existing hosted environment without reviewing the database and deployment configuration. The overlay explicitly enables OCR and shares the gateway token with the API. It does not disable TLS validation or alter the base compose defaults. Service start ordering is not a readiness or live extraction guarantee.
+
+### Host-based API with standalone OCR container
+
+Use `docker compose -f services/ocr-gateway/compose.yml up -d --build` from the repository root. Set the gateway token and TLS certificate/key paths as required by that compose file. Its loopback port is `8443`; set the host API endpoint to `https://localhost:8443/recognize` (certificate DNS SAN `localhost`, issuing CA trusted by the host API). If using a different hostname, its DNS resolution and certificate SAN must agree. The `ocr-gateway` hostname below is for the integrated overlay, not the standalone host configuration.
+
+The API uses the same secret as `OCR__ApiKey` and the gateway URL as `OCR__Endpoint`. Example for the containerized topology:
 
 ```text
 OCR__Enabled=true
@@ -21,7 +46,7 @@ OCR__ApiKey=<same secret token>
 OCR__Provider=HttpGateway
 OCR__Model=document-ocr
 OCR__TimeoutSeconds=120
-OCR__MaxAttempts=3
+OCR__MaxAttempts=1
 OCR__BaseRetryMilliseconds=250
 ```
 
