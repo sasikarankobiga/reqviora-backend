@@ -144,9 +144,16 @@ public static partial class GuidedBuilderValidator
         if (document.ReviewPreview is { } review) ValidateReview(review, components, interactions, navigation, features, issues);
         if (requireComplete && features is not null)
         {
-            var covered = features.Features.SelectMany(x => x.RequirementIds).ToHashSet();
+            // Coverage must come from the saved feature-to-screen graph, not the client review count.
+            var mappedFeatureIds = features.Screens.SelectMany(x => x.FeatureIds).ToHashSet(StringComparer.Ordinal);
+            var covered = features.Features.Where(x => mappedFeatureIds.Contains(x.Id))
+                .SelectMany(x => x.RequirementIds).ToHashSet(StringComparer.Ordinal);
             foreach (var requirement in features.Requirements.Where(x => !covered.Contains(x.Id)))
-                Add(issues, "uncovered_requirement", $"featuresScreens.requirements[{requirement.Id}]", "Requirement is not mapped to a feature.");
+                Add(issues, "uncovered_requirement", $"featuresScreens.requirements[{requirement.Id}]", "Requirement is not mapped to a feature on a screen.");
+            if (document.ReviewPreview is { } coverageReview &&
+                coverageReview.CoveredRequirementCount != features.Requirements.Count(x => covered.Contains(x.Id)))
+                Add(issues, "coverage_mismatch", "reviewPreview.coveredRequirementCount",
+                    "Covered requirement count does not match the saved feature-to-screen mapping.");
             var usedScreens = navigation?.Routes.SelectMany(x => new[] { x.SourceScreenId, x.TargetScreenId }).ToHashSet() ?? [];
             if (navigation is not null) usedScreens.Add(navigation.InitialScreenId);
             foreach (var screen in features.Screens.Where(x => !usedScreens.Contains(x.Id)))
