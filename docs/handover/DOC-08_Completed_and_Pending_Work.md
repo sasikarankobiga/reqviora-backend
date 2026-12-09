@@ -138,3 +138,23 @@ The runtime generator is 1.1.0 with 24 reference files plus manifest.json; the c
 - The original 12 candidate business rules and all release gates are not signed off. Do not equate delivery of SB-01 through SB-08 with full product acceptance.
 
 Other reopened workstreams (OCR, ClamAV, database migrations, production configuration, hosting and backups) still require their own implementation/configuration and approvals. Destructive account deletion remains policy-blocked. No changes to these operational systems were made by this Second Brain cycle.
+
+
+## Remaining workstream review — 09 December 2026
+
+This update supersedes earlier workstream statuses where explicitly indicated. No release sign-off is implied.
+
+| Workstream | Source/preparation status | Outstanding operational or policy work |
+| --- | --- | --- |
+| P01 Second Brain | Planned eight-item improvement cycle delivered (see preceding update) | Product decisions, complete traceability and runtime acceptance |
+| P02 OCR | Private opt-in gateway Compose overlay and configuration guide delivered (`9e80c79`, `6421ea6`) | Approved host, TLS trust, token provisioning, activation and acceptance |
+| P03 ClamAV | Signature persistence, scanner environment wiring, standalone Compose and guide delivered (`2c7c829`, `ce8892d`, `dcacb2e`) | Actual installation, signature freshness and scanner acceptance |
+| P04 PostgreSQL | 31-migration pinned inventory and read-only preflight prepared (`d09bbc6`, `65de75d`) | Target identity, applied history, reviewed backup, staging and authorized migration |
+| P05 Production configuration | Compose and environment template wiring/documentation delivered (`1ffef9d`, `69b1a3a`, `8ee5a1b`) | Real secret provisioning, selected environment and acceptance |
+| P06 Hosting | HOLD at user's explicit request | No deployment, hosting or domain setup authorized |
+| P07 Backup/recovery | Encrypted application-schema backup script and guide delivered (`7c407ad`, `924ca37`) | Approved source/recipient, backup creation, object/key inventory, independent copy, retention, scheduling and isolated restore |
+| P08 Account deletion | Existing preparation reviewed; incoming transfer visibility aligned with eligible recipient rules in [4528e6a](https://github.com/sasikarankobiga/reqviora-backend/commit/4528e6a254265850c1bbbaf4162035a59209875f) | Destructive execution remains blocked; owner/legal decisions and provider, object, retention and recovery implementation required |
+
+The P08 change checks that the underlying request is a deletion request belonging to the proposed current owner, and that the listed recipient remains a verified, enabled viewer/editor. It changes list visibility only, not project ownership, account deletion, or grant revocation. The registered PolicyBlockedAccountDeletionExecutor and hosted startup restriction remain unchanged. See ACCOUNT_DELETION_IMPLEMENTATION_2026-12-08.md and DATA_RETENTION_POLICY.md for unresolved decisions; do not treat this review as their approval.
+
+All planned workstreams have now been reviewed, not all implemented or operationally accepted. No manual build, tests, provider activation, live database operations, backup or restore, deployment or destructive processing were performed during these follow-up changes. Automated CI may run on pushes; its result is not claimed. No new branch was created. The frontend source baseline for the Second Brain cycle is `efbfa4c`; backend source before this handover refresh is `4528e6a`.
