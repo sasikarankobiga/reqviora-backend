@@ -12,7 +12,6 @@ permissions:
 
 jobs:
   build-and-test:
-    if: github.event_name != 'push' || github.ref != 'refs/heads/Kobiga'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -210,15 +209,3 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  implementation-build:
-    # Temporary Kobiga push compilation; full CI remains intact on PR/manual runs.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/Kobiga'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-      - run: dotnet restore Reqviora.sln -p:NuGetAudit=true -p:NuGetAuditMode=all
-      - run: dotnet build Reqviora.sln --configuration Release --no-restore
