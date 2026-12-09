@@ -78,3 +78,30 @@ Evidence basis: backend `develop` at `420b6425d6cda24aa18eb95de4d5589834f09cd8` 
 ### Verification limitation
 
 This update records repository inspection and local configuration only. It does not establish successful runtime integration, live provider acceptance or production readiness.
+
+
+
+
+## Final Development Scope Update — 09 December 2026
+
+### Completed
+
+- Verified privacy and account-deletion preparation changes are already merged into the develop branch.
+- Completed frontend/backend privacy API contract review.
+- Resolved the local frontend/backend port configuration mismatch.
+- Completed HTTP 429 source-level investigation without weakening existing rate limits.
+
+### Deferred Features
+
+- **OCR:** Existing Tesseract implementation retained. Environment installation and gateway activation deferred.
+- **ClamAV:** Existing antivirus integration retained. Scanner installation and activation deferred.
+- **Second Brain:** Remaining implementation deferred.
+- **Account Deletion:** Destructive execution remains blocked pending policy approval.
+- **Database Migrations:** Execution deferred.
+- **Production Configuration and Hosting:** Deferred.
+
+No existing features or security controls have been removed. Separate, previously reported uncommitted Codex changes could not be independently confirmed.
+
+Latest reviewed frontend commit: `5872b83`.
+
+Runtime testing and production acceptance are outside the current development scope.
