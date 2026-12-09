@@ -1,0 +1,48 @@
+# Opt-in OCR integration. Use only with docker-compose.yml.
+# All referenced certificate/key files must be outside the repository.
+services:
+  api:
+    environment:
+      OCR__Enabled: "true"
+      OCR__Endpoint: https://ocr-gateway:8443/recognize
+      OCR__ApiKey: "${OCR_GATEWAY_TOKEN:?Set an authorized OCR token}"
+      OCR__Provider: HttpGateway
+      OCR__Model: document-ocr
+      OCR__TimeoutSeconds: "${OCR__TIMEOUTSECONDS:-120}"
+      OCR__MaxAttempts: "${OCR__MAXATTEMPTS:-1}"
+      OCR__BaseRetryMilliseconds: "${OCR__BASERETRYMILLISECONDS:-250}"
+      SSL_CERT_FILE: /run/ocr-trust/ca-bundle.pem
+    volumes:
+      - ${OCR_CA_BUNDLE_FILE:?Set the combined trusted CA bundle path}:/run/ocr-trust/ca-bundle.pem:ro
+    depends_on:
+      ocr-gateway:
+        condition: service_started
+    networks:
+      - default
+      - ocr-private
+
+  ocr-gateway:
+    build:
+      context: ./services/ocr-gateway
+    environment:
+      OCR_GATEWAY_TOKEN: "${OCR_GATEWAY_TOKEN:?Set an authorized OCR token}"
+      OCR_TLS_CERT: /run/ocr/tls.crt
+      OCR_TLS_KEY: /run/ocr/tls.key
+    volumes:
+      - ${OCR_TLS_CERT_FILE:?Set the TLS certificate path}:/run/ocr/tls.crt:ro
+      - ${OCR_TLS_KEY_FILE:?Set the TLS private key path}:/run/ocr/tls.key:ro
+    networks:
+      - ocr-private
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 64
+    restart: unless-stopped
+
+networks:
+  ocr-private:
+    internal: true
