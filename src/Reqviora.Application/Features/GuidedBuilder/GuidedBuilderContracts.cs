@@ -143,7 +143,11 @@ public static partial class GuidedBuilderValidator
         {
             ValidateInteractions(interactions, components, navigation, features, issues);
             if (requireComplete && components is not null)
+            {
                 ValidateRequiredFieldRecovery(interactions, components, issues);
+                if (navigation is not null)
+                    ValidateActionRouteOwnership(interactions, components, navigation, issues);
+            }
         }
         if (document.AiDesignWorkspace is { } workspace) ValidateWorkspace(workspace, components, features, issues);
         if (document.ReviewPreview is { } review)
@@ -219,20 +223,23 @@ public static partial class GuidedBuilderValidator
         var screens = features?.Screens.Select(x => x.Id).ToHashSet() ?? [];
         if (features is not null)
         {
+            var roles = identity?.Roles.Select(x => x.Id).ToHashSet();
             References(issues, [value.InitialScreenId], screens, "navigation.initialScreenId");
             foreach (var route in value.Routes)
             {
                 References(issues, [route.SourceScreenId, route.TargetScreenId], screens, $"navigation.routes[{route.Id}]");
-                if (identity is not null) References(issues, route.AllowedRoleIds,
-                    identity.Roles.Select(x => x.Id).ToHashSet(), $"navigation.routes[{route.Id}].allowedRoleIds");
+                if (roles is not null) References(issues, route.AllowedRoleIds,
+                    roles, $"navigation.routes[{route.Id}].allowedRoleIds");
                 if (!Outcomes.Contains(route.Outcome)) Add(issues, "unsupported_outcome", $"navigation.routes[{route.Id}].outcome", "Unsupported navigation outcome.");
             }
-            var reachable = new HashSet<string>([value.InitialScreenId]);
-            while (true)
+            var outgoing = value.Routes.ToLookup(route => route.SourceScreenId, route => route.TargetScreenId,
+                StringComparer.Ordinal);
+            var reachable = new HashSet<string>([value.InitialScreenId], StringComparer.Ordinal);
+            var pending = new Queue<string>([value.InitialScreenId]);
+            while (pending.TryDequeue(out var current))
             {
-                var before = reachable.Count;
-                reachable.UnionWith(value.Routes.Where(x => reachable.Contains(x.SourceScreenId)).Select(x => x.TargetScreenId));
-                if (reachable.Count == before) break;
+                foreach (var target in outgoing[current])
+                    if (reachable.Add(target)) pending.Enqueue(target);
             }
             foreach (var screen in screens.Except(reachable)) Add(issues, "unreachable_screen", $"featuresScreens.screens[{screen}]", "Screen is unreachable from the initial screen.");
         }
@@ -322,6 +329,24 @@ public static partial class GuidedBuilderValidator
         {
             References(issues, [transition.FromStateId, transition.ToStateId], stateIds, $"interactionsStates.transitions[{transition.Id}]");
             References(issues, [transition.ActionId], actionIds, $"interactionsStates.transitions[{transition.Id}].actionId");
+        }
+    }
+
+    private static void ValidateActionRouteOwnership(InteractionsStatesStep value, ComponentsLayoutStep components,
+        NavigationStep navigation, List<BuilderValidationIssue> issues)
+    {
+        var owners = components.Components.ToLookup(component => component.Id, component => component.ScreenId,
+            StringComparer.Ordinal);
+        var routeSources = navigation.Routes.ToLookup(route => route.Id, route => route.SourceScreenId,
+            StringComparer.Ordinal);
+        foreach (var action in value.Actions)
+        {
+            if (action.TargetRouteId is null || !owners.Contains(action.ComponentId) ||
+                !routeSources.Contains(action.TargetRouteId))
+                continue;
+            if (owners[action.ComponentId].First() != routeSources[action.TargetRouteId].First())
+                Add(issues, "action_route_screen_mismatch", $"interactionsStates.actions[{action.Id}].targetRouteId",
+                    "A component action must use a route originating from its own screen.");
         }
     }
 

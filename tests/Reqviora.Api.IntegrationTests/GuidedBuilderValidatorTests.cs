@@ -67,7 +67,46 @@ public sealed class GuidedBuilderValidatorTests
             x => x.Code == "inconsistent_hierarchy" && x.Path == "componentsLayout.components[PARENT].childIds");
     }
 
-    private static BuilderComponent Component(string id, string parent, IReadOnlyList<string> children,
+    [Fact]
+    public void Completion_rejects_action_pointing_to_a_route_from_another_screen()
+    {
+        var component = Component("button", null, [], new Dictionary<string, string>());
+        var step = new InteractionsStatesStep([], [new("open", "button", "click", "navigate", "next", null, [])], [], []);
+        var route = new BuilderRoute("next", "SCR-2", "SCR-1", "click", "next", null, []);
+        var document = new GuidedBuilderDocument(GuidedBuilderValidator.CurrentVersion,
+            Navigation: new NavigationStep("SCR-1", [route]),
+            ComponentsLayout: new ComponentsLayoutStep([new("Container", ["default"], ["label"], true)], [component]),
+            InteractionsStates: step);
+
+        Assert.DoesNotContain(GuidedBuilderValidator.Validate(document, requireComplete: false),
+            issue => issue.Code == "action_route_screen_mismatch");
+        Assert.Contains(GuidedBuilderValidator.Validate(document, requireComplete: true),
+            issue => issue.Code == "action_route_screen_mismatch" &&
+                issue.Path == "interactionsStates.actions[open].targetRouteId");
+
+        var compatible = document with { Navigation = new NavigationStep("SCR-1", [route with { SourceScreenId = "SCR-1" }]) };
+        Assert.DoesNotContain(GuidedBuilderValidator.Validate(compatible, requireComplete: true),
+            issue => issue.Code == "action_route_screen_mismatch");
+    }
+
+    [Fact]
+    public void Navigation_reaches_screens_through_reverse_ordered_routes_and_cycles()
+    {
+        var document = new GuidedBuilderDocument(GuidedBuilderValidator.CurrentVersion,
+            FeaturesScreens: new FeaturesScreensStep([], [],
+                [new("home", "Home", "", [], []), new("search", "Search", "", [], []),
+                    new("results", "Results", "", [], []), new("offline", "Offline", "", [], [])]),
+            Navigation: new NavigationStep("home",
+                [new("return", "results", "home", "click", "back", null, []),
+                    new("submit", "search", "results", "click", "success", null, []),
+                    new("find", "home", "search", "click", "next", null, [])]));
+
+        var issue = Assert.Single(GuidedBuilderValidator.Validate(document, requireComplete: false));
+        Assert.Equal("unreachable_screen", issue.Code);
+        Assert.Equal("featuresScreens.screens[offline]", issue.Path);
+    }
+
+    private static BuilderComponent Component(string id, string? parent, IReadOnlyList<string> children,
         IReadOnlyDictionary<string, string> properties) => new(id, "SCR-1", "Container", "default",
         parent, children, properties, new BuilderLayout("stack", 1, "sm", null),
         new Dictionary<string, BuilderLayout>(), false, []);

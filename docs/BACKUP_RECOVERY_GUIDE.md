@@ -1,6 +1,6 @@
 # REQVIORA backup and recovery guide
 
-Status: preparation only — 09 December 2026. Hosting is on HOLD at the user's request. No live backup, restore, database access, scheduling or testing was performed.
+Status as of 09 December 2026: the encrypted operator backup passed a synthetic PostgreSQL drill. Live backup, hosting and scheduling remain pending.
 
 ## Backup scope
 
@@ -33,7 +33,7 @@ Then run from the repository root:
 bash tools/database/backup-postgres-encrypted.sh
 ```
 
-The output is a unique directory containing reqviora.dump.age and SHA256SUMS. Preserve an independently controlled copy of the checksum and backup metadata, including source identity, timestamp, repository revision, operator and archive location. A checksum is not a restore drill. The script is not executed in this development cycle.
+The output is a unique directory containing reqviora.dump.age and SHA256SUMS. Preserve an independently controlled copy of the checksum and backup metadata, including source identity, timestamp, repository revision, operator and archive location. Confirm recovery separately by restoring the validated archive into an isolated database.
 
 ## Additional recovery inventory
 
@@ -47,12 +47,16 @@ The output is a unique directory containing reqviora.dump.age and SHA256SUMS. Pr
 
 Coordinate database and object snapshots or pause authorized writes when necessary to achieve a consistent recovery point. The database script does not back up the files stored in a bucket or a local volume.
 
-## Recovery procedure (future authorized operation)
+## Recovery procedure (authorized isolated target)
 
 1. Confirm the encrypted archive, trusted checksum, decryption identity and compatible restore tooling.
 2. Provision an isolated disposable restore target, not the active Supabase database. Review extension dependencies, roles, grants, ownership, RLS and cross-schema dependencies before restoration.
-3. Restore into the empty isolated target with approved permissions; never use a clean/drop operation against the active database.
+3. Inspect the archive table of contents with `pg_restore --list` before the restore. A new PostgreSQL database normally already contains the `public` schema. If the archive lists `SCHEMA - public`, comment out just that creation entry in a copy of the list after confirming the isolated target's schema is empty and has the expected ownership. Restore with `pg_restore --use-list=<reviewed-list> --exit-on-error`. Retain the table, constraint, index, data, policy and grant entries. Check the target's schema ownership and privileges separately. The active database stays outside the restore procedure.
 4. Reconcile application schema and migration history, constraints, sequence values, representative data integrity, security policies and object inventory. Record actual recovery duration and limitations.
 5. Obtain separate approval for any production recovery or cutover. Keep destructive account deletion blocked. Apply approved legal-hold, retention and deletion-propagation decisions to backups.
 
-No restore script, live database connection, backup artifact or restore result is supplied by this preparation. Actual backup creation, independent copy, scheduling, retention policy and recovery validation remain pending.
+## Synthetic encrypted recovery evidence
+
+PostgreSQL 16.16 and `age` 1.4.0 ran from checksum-verified portable distributions. The operator script used a TLS-verified loopback connection to dump fixture data from `public` and `reqviora_review` directly to an encrypted archive. The archive checksum matched. The first restore reproduced the pre-existing `public` schema conflict. The repeat used a reviewed list excluding just that schema creation entry. Decryption streamed into a separate disposable restore database and verified a cross-schema record join, foreign key, index, row-level security policy and omission of an out-of-scope schema. The cluster was stopped and the archive and synthetic recovery keys were removed.
+
+Live application data and private object recovery still require an approved source, destination, independently protected identity, retention policy and recovery exercise.
