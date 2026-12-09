@@ -100,9 +100,13 @@ public sealed class ProjectExportService(
         db.ExportRecords.AsNoTracking().SingleOrDefaultAsync(x => x.ApprovedRevisionId == revisionId &&
             x.GeneratorVersion == SecondBrainPackageBuilder.GeneratorVersion, cancellationToken);
 
-    private static ExportRecord EnsureValid(ExportRecord record, Guid projectId, Guid revisionId)
+    // Verify an existing immutable record without generating a new version.
+    // Callers must first establish owner access and project-scoped revision identity.
+    public static ExportRecord EnsureValid(ExportRecord record, Guid projectId, Guid revisionId)
     {
-        if (!SecondBrainPackageBuilder.Verify(new(record.ManifestJson, record.Archive, record.ArchiveSha256), projectId, revisionId))
+        if (record.ApprovedRevisionId != revisionId ||
+            !SecondBrainPackageBuilder.Verify(new(record.ManifestJson, record.Archive, record.ArchiveSha256),
+                projectId, revisionId, record.GeneratorVersion))
             throw new InvalidDataException("The export failed its manifest or SHA-256 checks.");
 
         return record;
