@@ -2,6 +2,12 @@
 
 **Version:** 1.1 | **Date:** 09 December 2026 | **Status:** Submission verification with open operational and policy gates.
 
+## Continuation — live voice failure diagnostics
+
+- Backend PR #84 merged; develop commit `150cceb4c65c2721adabfcb14aef28184039a810` passed [Backend CI](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/48326402373).
+- Live voice run [48325529649](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/48325529649) failed at English transcription. Tamil was not reached. The previous sanitized error did not distinguish provider rejection, configuration, input validation, response parsing or acceptance content mismatch.
+- Added bounded, allowlisted failure categories and unit regressions to the live acceptance harness. Assertions, secret redaction and opt-in live execution remain intact. This is diagnostic preparation, not proof that live voice is fixed. Repeat authorized voice acceptance after CI and review the sanitized category.
+
 ## Master reconciliation register — 09 December 2026
 
 | Phase | State | Evidence or next gate |
