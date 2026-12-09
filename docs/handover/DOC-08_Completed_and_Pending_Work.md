@@ -1,6 +1,54 @@
 # DOC-08 — Completed and pending work report
 
-**Version:** 1.0 | **Date:** 09 December 2026 | **Status:** Development handover; not production approval.
+**Version:** 1.1 | **Date:** 09 December 2026 | **Status:** Submission verification with open operational and policy gates.
+
+## Final submission evidence — 09 December 2026
+
+The workstream IDs below follow the final mission. The earlier entries are historical. The fetched backend `Kobiga` SHA was `4da116756f06b8774e63ac0c7bc4b834ee8b5a60` and the fetched frontend SHA was `8c76b4b25331991c65c7a2218db5116713c19421`. Each matched the corresponding local candidate when fetched. These are the code baselines for the linked evidence.
+
+| Workstream | Repository source and executed verification | Activation, live verification and outstanding dependency |
+| --- | --- | --- |
+| P01 PostgreSQL and Supabase | Counted 31 tracked PostgreSQL migrations through `20261208160000_HardenBusinessReferenceFunctionSearchPath`. Read the pinned metadata-only preflight and security inspection. CI passed EF model checks for both providers, PostgreSQL metadata inspection, native PostgreSQL and SQL Server tests, review stores and PostgreSQL-backed HTTPS acceptance. | No confirmed REQVIORA Supabase project or authorized TLS database connection was available. The local linked Supabase metadata did not match REQVIORA by name. Hosted history, pending migrations, schema, grants and application connectivity remain unverified. No hosted migrations were applied. A verified backup, reviewed migration set and approved target are needed before application. |
+| P02 Backup and recovery | Inspected the separate `age`-encrypted operator script and recovery guide. CI verified checksums and restored synthetic PostgreSQL and SQL Server data into isolated targets. The PostgreSQL drill reconciled schema/table inventory and review-data fingerprints. | The CI drills exercised disposable database backups. The encrypted operator script, actual application archive and private object/key recovery remain unverified. Local PostgreSQL client and `age` commands, approved source/scope, private destination, recipient and independently protected recovery identity were unavailable. No live backup file or live restore was created. |
+| P03 OCR | Inspected the existing Tesseract service and production HTTP adapter. CI started a disposable authenticated TLS gateway and verified English and Tamil raster-PDF extraction through the adapter, page evidence, invalid-file rejection and unauthorized rejection. | The approved service host, gateway bearer token and trusted TLS configuration were unavailable. No private gateway was activated outside CI. Hosted API connectivity and target-environment extraction remain open. |
+| P04 ClamAV | Inspected Compose wiring and the fail-closed adapter. CI started an isolated ClamAV instance and verified clean acceptance and EICAR rejection. Existing adapter and upload tests cover connection failure and unavailable scans. | A Docker-capable target with an approved scanner connection and verified signature freshness was unavailable. No scanner was activated in the target environment. Upload scanning controls are retained. |
+| P05 Environment | Reviewed the templates, local appsettings, environment key names and REQVIORA user secrets without printing values. The user-secrets file contained logging settings. CI passed production Compose validation, isolated SMTP/OTP, HTTPS and the production image build. The app retains the existing simulated billing mode. | See the configuration inventory below. The approved live frontend origin and backend endpoint were unavailable. No hosted provider or deployment was configured. |
+| P06 Permanent account deletion | Inspected the branch's request/approval, waiting period, readiness, transfer acceptance, guarded access revocation and checkpoint source. The tested branch uses `PolicyBlockedAccountDeletionExecutor` with execution disabled. Located a separate uncommitted seven-phase privacy implementation in the local `develop` checkout and reviewed its engineering status. It includes additional migrations and changes retention behavior. It requires policy authorization and independent native verification before integration. | Permanent deletion stays disabled. No real account or data was removed. The separate changes remain in their original checkout. The category decisions below and synthetic acceptance of any authorized destructive implementation remain open. |
+
+### Local configuration inventory
+
+| Setting | Evidence and dependency |
+| --- | --- |
+| PostgreSQL | Connection string was empty. An independently confirmed Supabase project and trusted TLS connection are needed. |
+| Supabase Storage | Project URL, private bucket and server key were empty. An approved staging bucket and authorized storage configuration are needed. |
+| JWT | The application signing key was empty. Isolated CI used its fixture configuration. |
+| Gemini | An authorized API key and effective live Gemini configuration were unavailable. |
+| Groq voice | An authorized API key was unavailable. An endpoint/model template does not establish live English or Tamil transcription. |
+| Google Stitch | An authorized Stitch key and live endpoint configuration were unavailable. |
+| SMTP | The live host, sender and authentication configuration were unavailable. The SMTP/OTP fixture succeeded. |
+| OCR | Local OCR was disabled. The approved gateway endpoint, bearer token and trusted CA were unavailable. |
+| ClamAV | Scanner wiring exists. The approved live scanner and signature evidence were unavailable. |
+| Frontend API | The paired workflow uses isolated endpoints. Effective connectivity to an approved live API origin remains open. |
+| Data Protection | A persistent key directory and protected certificate configuration were unavailable in the inspected backend settings. |
+| Payments | Existing simulated payment mode retained. No real payment acceptance was attempted. |
+
+### Account deletion policy decisions
+
+- [ ] Legal holds — approve authoritative source, clearance and release roles, outage behavior, appeal and resumption.
+- [ ] Billing records — approve retained fields and periods for tax, fraud, chargebacks and disputes.
+- [ ] Audit and security records — approve retained identifiers, redaction, retention periods and immutable completion evidence.
+- [ ] Shared projects and workspaces — approve ownership transfer, author attribution, immutable revisions and collaborator access.
+- [ ] Private files — approve object ownership and reference rules, deletion scope and verification for uploads, voice, exports and versions.
+- [ ] Provider copies — approve provider-specific deletion rights, request/retry behavior, verification and retained exceptions.
+- [ ] Backups — approve retention, expiry evidence, restore-time reapplication, access and independent recovery controls.
+
+### Build, integration and release
+
+- Backend automatic full CI was already restored in `4da1167`. Both push and pull-request runs succeeded, including Debug/Release, xUnit plus native databases, contract suites, dependency audit, secret scan, backup drills and the container build. The workflow keeps manual dispatch. [Push run](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/48308022515) · [Pull request run](https://github.com/sasikarankobiga/reqviora-backend/actions/runs/48308039248)
+- Frontend automatic full CI and its backend identity assertion were present in `8c76b4b`. Frontend analysis, automated tests, JavaScript and Wasm builds, browser launch checks and G1 contracts passed on that SHA. Check the frontend consolidated checklist and the linked runs for the paired matrix and profile-picker evidence. [Frontend CI](https://github.com/sasikarankobiga/reqviora-frontend/actions/runs/48308147161) · [Paired matrix](https://github.com/sasikarankobiga/reqviora-frontend/actions/runs/48308147283)
+- Second Brain source and contract checks cover saved requirement-to-screen mappings, component target validation, export integrity and versioned inventories. Product approval remains open for action-level traceability, edit-impact rules and full UAT. See [Second Brain open questions](../second-brain/open-questions.md).
+- GitHub initially returned read-only permissions. After the owner configured Git Credential Manager, authenticated repository metadata confirmed push access for both branches. Check the push and manual workflow runs against the published commit SHAs. The links above refer to the fetched source baselines.
+- Submission is gated on publication and exact-head verification. Production/service acceptance remains open for the workstreams above. Hosting remains held.
 
 ## Executive status
 This report records the user's development handover as of 09 December 2026. It distinguishes repository source, historical acceptance, user-reported configuration and local Codex work. Do not equate compile success, an adapter test or a merge with production readiness.
