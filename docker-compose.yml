@@ -70,6 +70,9 @@ services:
       Storage__RequireAntivirus: ${STORAGE__REQUIREANTIVIRUS:-true}
       Storage__ClamAvHost: clamav
       Storage__ClamAvPort: "${STORAGE__CLAMAVPORT:-3310}"
+      Storage__AntivirusMaxAttempts: "${STORAGE__ANTIVIRUSMAXATTEMPTS:-2}"
+      Storage__AntivirusRetryDelayMilliseconds: "${STORAGE__ANTIVIRUSRETRYDELAYMILLISECONDS:-250}"
+      Storage__AntivirusTimeoutSeconds: "${STORAGE__ANTIVIRUSTIMEOUTSECONDS:-10}"
     volumes:
       - private_artifacts:/var/lib/reqviora/private-artifacts
       - data_protection_keys:/var/lib/reqviora/data-protection-keys
@@ -91,6 +94,10 @@ services:
         condition: service_healthy
   clamav:
     image: clamav/clamav:1.4
+    volumes:
+      - clamav_signatures:/var/lib/clamav
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD", "/usr/local/bin/clamdcheck.sh"]
       interval: 15s
@@ -118,6 +125,7 @@ volumes:
   postgres_data:
   private_artifacts:
   data_protection_keys:
+  clamav_signatures:
 
 secrets:
   data_protection_certificate:
