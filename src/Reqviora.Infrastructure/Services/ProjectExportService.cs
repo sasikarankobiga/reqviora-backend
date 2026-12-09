@@ -80,8 +80,9 @@ public sealed class ProjectExportService(
                 db.Entry(record).State = EntityState.Detached;
                 var winner = await FindAsync(revisionId, cancellationToken);
                 if (winner is null) throw;
-                await CompleteAsync(diagnostic, winner, "Verified", cancellationToken);
-                return EnsureValid(winner, projectId, revisionId);
+                var verifiedWinner = EnsureValid(winner, projectId, revisionId);
+                await CompleteAsync(diagnostic, verifiedWinner, "Verified", cancellationToken);
+                return verifiedWinner;
             }
 
             db.Entry(record).State = EntityState.Detached;
