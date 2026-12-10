@@ -6,6 +6,19 @@ namespace Reqviora.Api.IntegrationTests;
 public sealed class LocalDevelopmentConfigurationTests
 {
     [Fact]
+    public void Checked_in_configuration_does_not_supply_credentials()
+    {
+        using var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(),
+            "src/Reqviora.Api/appsettings.json")));
+        foreach (var (section, key) in new[]
+                 {
+                     ("Smtp", "Password"), ("Jwt", "Key"), ("AI", "ApiKey"),
+                     ("Storage", "SupabaseServiceKey"), ("Billing", "MerchantSecret")
+                 })
+            Assert.Equal(string.Empty, settings.RootElement.GetProperty(section).GetProperty(key).GetString());
+    }
+
+    [Fact]
     public void Default_development_origins_and_verification_links_match_the_connected_frontend()
     {
         var root = RepositoryRoot();
