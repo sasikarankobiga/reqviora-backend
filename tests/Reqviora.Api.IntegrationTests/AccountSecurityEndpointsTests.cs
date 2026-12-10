@@ -275,6 +275,32 @@ public sealed partial class AccountSecurityEndpointsTests
     }
 
     [Fact]
+    public async Task Fresh_account_login_points_to_email_verification_only_after_correct_password()
+    {
+        using var factory = new AccountApiFactory();
+        using var client = factory.CreateClient();
+        const string email = "new-login@example.test";
+        const string password = "Initial-Password-123!";
+        using var registration = await client.PostAsJsonAsync("/api/auth/register",
+            new { email, password, displayName = "New Login" });
+        Assert.Equal(HttpStatusCode.Created, registration.StatusCode);
+
+        using var incorrect = await client.PostAsJsonAsync("/api/auth/login/challenge",
+            new { email, password = "Wrong-password-123!" });
+        Assert.Equal(HttpStatusCode.Unauthorized, incorrect.StatusCode);
+        using var incorrectBody = JsonDocument.Parse(await incorrect.Content.ReadAsStringAsync());
+        Assert.Equal("login_challenge_unavailable", incorrectBody.RootElement.GetProperty("code").GetString());
+
+        using var unverified = await client.PostAsJsonAsync("/api/auth/login/challenge", new { email, password });
+        Assert.Equal(HttpStatusCode.Unauthorized, unverified.StatusCode);
+        using var unverifiedBody = JsonDocument.Parse(await unverified.Content.ReadAsStringAsync());
+        Assert.Equal("email_verification_required", unverifiedBody.RootElement.GetProperty("code").GetString());
+        Assert.False(unverifiedBody.RootElement.TryGetProperty("challengeId", out _));
+        Assert.False(unverified.Headers.Contains("Set-Cookie"));
+        Assert.Equal(1, factory.Email.Count);
+    }
+
+    [Fact]
     public async Task Dedicated_email_challenge_returns_metadata_and_verifies_bound_id_once()
     {
         using var factory = new AccountApiFactory();

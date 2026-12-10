@@ -65,6 +65,8 @@ public sealed class AuthController(IAuthService authService, ReqvioraDbContext d
             return BadRequest(new { code = "challenge_request_invalid" });
         request = WithRequestContext(request);
         var result = await authService.LoginAsync(request, ct);
+        if (result.Error == "Email verification required.")
+            return Unauthorized(new { code = "email_verification_required" });
         if (result.Succeeded || result.Error != "One-time password required.")
             return Unauthorized(new { code = "login_challenge_unavailable" });
 
