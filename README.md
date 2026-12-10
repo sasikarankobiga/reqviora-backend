@@ -193,3 +193,43 @@ human confirmation. Text extraction and voice transcription require explicit con
 provider call. MCP is separately feature-gated (`Mcp__Enabled=false` by default)
 and limited to authenticated, owner-scoped read-only tools, resources, and prompts.
 Blueprint schema, input pipeline, generation, and review checks run in .NET 10 CI.
+
+## Windows Quick Start
+
+### Prerequisites
+
+- Git
+- .NET SDK compatible with global.json
+- Authorized PostgreSQL database access
+
+### Clone and configure
+
+    git clone -b Kobiga https://github.com/sasikarankobiga/reqviora-backend.git
+    cd reqviora-backend
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\SETUP_BACKEND_WINDOWS.ps1
+
+Enter an authorized database connection string when prompted.
+Existing local credentials are preserved.
+A JWT signing key is generated when missing.
+
+Configure SMTP and AI credentials using the existing provider guides.
+
+### Start the backend
+
+    .\RUN_BACKEND_WINDOWS.bat
+
+API URL: http://127.0.0.1:5265
+
+### Verify backend health
+
+    curl.exe -i http://127.0.0.1:5265/health/live
+    curl.exe -i http://127.0.0.1:5265/health/ready
+
+Both endpoints should return HTTP 200.
+
+Never commit actual credentials or user secrets.
+Database migrations require an authorized database.
+OCR live verification and production ClamAV activation remain deferred.
+Mandatory file security validation remains enabled.
+Payment remains in dummy mode for academic submission.
+Production hosting remains on hold.
