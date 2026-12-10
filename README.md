@@ -220,6 +220,17 @@ Configure SMTP and AI credentials using the existing provider guides.
 
 API URL: http://127.0.0.1:5265
 
+The default `http` launch profile uses the same API origin. Start the frontend at
+`http://127.0.0.1:58423`; this exact origin is allowed in Development and is the
+Development `AccountLinks:BaseUrl`. For another frontend port, override both CORS
+and account-link configuration through the environment or user secrets. Those
+overrides take precedence over the checked-in development defaults.
+
+An anonymous `GET /api/auth/browser/csrf` returns 401 until refresh and CSRF cookies
+exist. This is expected and must not be changed to bypass CSRF. Login requires a
+verified email, correct password and the emailed OTP (administrator accounts require
+their approved MFA). Keep Secure/HttpOnly cookies and production HTTPS requirements.
+
 ### Verify backend health
 
     curl.exe -i http://127.0.0.1:5265/health/live
