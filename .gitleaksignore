@@ -22,3 +22,5 @@ d4367117cd30440c95dd994b7cb7907235c2eeed:docs/PRIVACY_POLICY_DRAFT.md:generic-ap
 # generic-api-key; historical request concurrency UUIDs, replaced with placeholders in b7556d2.
 6730b68266a82c359b85326b15fc742fb75d5f97:docs/V10_FRONTEND_API_INTEGRATION_GUIDE.md:generic-api-key:71
 6730b68266a82c359b85326b15fc742fb75d5f97:docs/V10_FRONTEND_API_INTEGRATION_GUIDE.md:generic-api-key:103
+# RFC 6238 public test vector in an isolated test; current test derives it from its public bytes.
+b5e93cca3d722abb4f15d700cd200f4791ddf194:tests/Reqviora.Api.IntegrationTests/AccountSecurityEndpointsTests.cs:generic-api-key:1148

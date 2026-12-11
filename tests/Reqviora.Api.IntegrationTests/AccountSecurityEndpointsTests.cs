@@ -22,6 +22,7 @@ using Reqviora.Application.Features.Billing;
 using Reqviora.Domain.Entities;
 using Reqviora.Infrastructure.Authentication;
 using Reqviora.Infrastructure.Persistence;
+using Reqviora.Infrastructure.Security;
 using Reqviora.Infrastructure.Services;
 using Xunit;
 
@@ -1250,7 +1251,7 @@ public sealed partial class AccountSecurityEndpointsTests
             var user = db.Users.Single(candidate => candidate.Id == factory.User.Id);
             user.RoleId = role.Id;
             // Known public test-vector key, confined to this disposable database.
-            key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+            key = LoginSecurityService.EncodeBase32(System.Text.Encoding.ASCII.GetBytes("12345678901234567890"));
             user.MfaSecretProtected = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>()
                 .CreateProtector("Reqviora.MfaSecret.v1")
                 .Protect(Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes("12345678901234567890")));
@@ -1312,8 +1313,9 @@ public sealed partial class AccountSecurityEndpointsTests
                     .Protect(Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes("12345678901234567890")));
             await db.SaveChangesAsync();
         }
+        var fixtureKey = LoginSecurityService.EncodeBase32(System.Text.Encoding.ASCII.GetBytes("12345678901234567890"));
         using var response = await client.PostAsJsonAsync("/api/security/admin-mfa/verify",
-            new { token, code = Totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") });
+            new { token, code = Totp(fixtureKey) });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.False(factory.ReadUser().MfaEnabled);
     }
