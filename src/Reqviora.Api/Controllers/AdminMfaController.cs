@@ -53,9 +53,15 @@ public sealed class AdminMfaController(
         if (user is not null && !user.IsDisabled && user.EmailVerified && !user.MfaEnabled &&
             await security.IsAdminAsync(user, cancellationToken) &&
             passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password) !=
-                PasswordVerificationResult.Failed)
+                PasswordVerificationResult.Failed &&
+            !await HasPendingRecoveryAsync(user, cancellationToken))
         {
             await IssueCredentialAsync(user, AccountActionPurpose.AdminMfaEnrollment, cancellationToken);
+        }
+        else
+        {
+            logger.LogInformation("Administrator MFA bootstrap did not issue a credential. CorrelationId={CorrelationId}",
+                HttpContext.TraceIdentifier);
         }
 
         // Identical response for unknown, non-admin and invalid-password requests.
@@ -74,8 +80,9 @@ public sealed class AdminMfaController(
         var normalizedEmail = request.AdminEmail.Trim().ToUpperInvariant();
         var target = await db.Users.SingleOrDefaultAsync(
             candidate => candidate.NormalizedEmail == normalizedEmail, cancellationToken);
-        if (target is null || target.Id == supervisor.Id || !target.EmailVerified || !target.MfaEnabled ||
-            !await security.IsAdminAsync(target, cancellationToken))
+        if (target is null || target.Id == supervisor.Id || target.IsDisabled || !target.EmailVerified ||
+            !await security.IsAdminAsync(target, cancellationToken) ||
+            (!target.MfaEnabled && !await HasPendingRecoveryAsync(target, cancellationToken)))
         {
             // Do not disclose administrator identities to the caller.
             return Accepted();
@@ -91,10 +98,14 @@ public sealed class AdminMfaController(
     {
         var action = await FindCredentialAsync(request.Token, cancellationToken);
         if (action is null) return InvalidCredential();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await RefreshAfterLockAsync(action, cancellationToken)) return InvalidCredential();
         if (action.TargetValue is not null || action.User.IsDisabled || !action.User.EmailVerified ||
             !await security.IsAdminAsync(action.User, cancellationToken) ||
-            action.Purpose == AccountActionPurpose.AdminMfaEnrollment && action.User.MfaEnabled ||
-            action.Purpose == AccountActionPurpose.AdminMfaRecovery && !action.User.MfaEnabled)
+            action.Purpose == AccountActionPurpose.AdminMfaEnrollment &&
+            (action.User.MfaEnabled || await HasPendingRecoveryAsync(action.User, cancellationToken)) ||
+            action.Purpose == AccountActionPurpose.AdminMfaRecovery && !action.User.MfaEnabled &&
+            !await HasPendingRecoveryAsync(action.User, cancellationToken))
         {
             return Reject("provision_state_or_eligibility");
         }
@@ -104,9 +115,8 @@ public sealed class AdminMfaController(
         var recoveryCodes = Enumerable.Range(0, 8)
             .Select(_ => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(5)))
             .ToArray();
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         action.User.MfaSecretProtected = protection.CreateProtector("Reqviora.MfaSecret.v1").Protect(secretText);
-        var binding = "provisioned:" + Hash(action.User.MfaSecretProtected);
+        var binding = ProvisionBinding(action.User.MfaSecretProtected);
         // Claim the credential before changing user state. A duplicate request must
         // never return a different QR or revoke sessions without committing the secret.
         var claimed = await db.AccountActionTokens
@@ -132,11 +142,15 @@ public sealed class AdminMfaController(
             return Reject("provision_concurrency");
         }
 
-        var base32 = Base32(secret);
-        var uri = $"otpauth://totp/REQVIORA:{Uri.EscapeDataString(action.User.Email)}" +
+        var base32 = LoginSecurityService.EncodeBase32(secret);
+        // Fresh authenticator entries need distinct display names. The reference
+        // is public and independent of the setup secret and enrollment credential.
+        var setupReference = Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
+        var accountLabel = $"{action.User.Email} [{setupReference}]";
+        var uri = $"otpauth://totp/REQVIORA:{Uri.EscapeDataString(accountLabel)}" +
             $"?secret={base32}&issuer=REQVIORA&algorithm=SHA1&digits=6&period=30";
         logger.LogInformation("Administrator MFA provisioned. CorrelationId={CorrelationId}", HttpContext.TraceIdentifier);
-        return Ok(new { secret = base32, uri, recoveryCodes, expiresAt = action.ExpiresAt, serverTimeUtc = clock.GetUtcNow() });
+        return Ok(new { secret = base32, uri, recoveryCodes, setupReference, expiresAt = action.ExpiresAt, serverTimeUtc = clock.GetUtcNow() });
     }
 
     [AllowAnonymous]
@@ -145,10 +159,15 @@ public sealed class AdminMfaController(
     {
         var action = await FindCredentialAsync(request.Token, cancellationToken);
         if (action is null) return InvalidCredential();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await RefreshAfterLockAsync(action, cancellationToken)) return InvalidCredential();
         if (action.User.IsDisabled || !action.User.EmailVerified ||
             !await security.IsAdminAsync(action.User, cancellationToken)) return Reject("verify_ineligible");
-        if (action.TargetValue != "provisioned:" + Hash(action.User.MfaSecretProtected ?? ""))
-            return Reject("verify_secret_binding_changed_or_not_provisioned");
+        if (action.TargetValue is null || !action.TargetValue.StartsWith("provisioned:", StringComparison.Ordinal))
+            return Reject("verify_not_provisioned");
+        if (string.IsNullOrEmpty(action.User.MfaSecretProtected)) return Reject("verify_secret_missing");
+        if (action.TargetValue != ProvisionBinding(action.User.MfaSecretProtected))
+            return Reject("verify_secret_binding_changed");
         var validation = security.CheckTotp(action.User, request.Code);
         if (validation != LoginSecurityService.TotpValidationResult.Valid)
         {
@@ -159,10 +178,12 @@ public sealed class AdminMfaController(
                     .SetProperty(candidate => candidate.AttemptCount, candidate => candidate.AttemptCount + 1)
                     .SetProperty(candidate => candidate.ConsumedAt,
                         candidate => candidate.AttemptCount + 1 >= 5 ? clock.GetUtcNow() : candidate.ConsumedAt), cancellationToken);
-            return Reject(validation.ToString());
+            await transaction.CommitAsync(cancellationToken);
+            return Reject(validation == LoginSecurityService.TotpValidationResult.InvalidCode
+                ? "totp_window_mismatch"
+                : validation.ToString());
         }
 
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var now = clock.GetUtcNow();
         action.ConsumedAt = now;
         action.User.MfaEnabled = true;
@@ -185,36 +206,100 @@ public sealed class AdminMfaController(
     private async Task IssueCredentialAsync(
         User user, AccountActionPurpose purpose, CancellationToken cancellationToken)
     {
-        var now = clock.GetUtcNow();
-        var pending = await db.AccountActionTokens
-            .Where(action => action.UserId == user.Id && action.Purpose == purpose && action.ConsumedAt == null)
-            .ToListAsync(cancellationToken);
-        foreach (var action in pending) action.ConsumedAt = now;
-
         var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-        var credential = new AccountActionToken
+        AccountActionToken credential;
+        await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
         {
-            UserId = user.Id,
-            Purpose = purpose,
-            TokenHash = Hash(rawToken),
-            CreatedAt = now,
-            ExpiresAt = now.AddMinutes(10)
-        };
-        db.AccountActionTokens.Add(credential);
-        await db.SaveChangesAsync(cancellationToken);
+            var passwordHash = user.PasswordHash;
+            if (!await LockUserAsync(user.Id, cancellationToken)) return;
+            await db.Entry(user).ReloadAsync(cancellationToken);
+            if (user.IsDisabled || !user.EmailVerified || !await security.IsAdminAsync(user, cancellationToken) ||
+                (purpose == AccountActionPurpose.AdminMfaEnrollment &&
+                    (user.PasswordHash != passwordHash || user.MfaEnabled || await HasPendingRecoveryAsync(user, cancellationToken))) ||
+                (purpose == AccountActionPurpose.AdminMfaRecovery &&
+                    !user.MfaEnabled && !await HasPendingRecoveryAsync(user, cancellationToken))) return;
+
+            var now = clock.GetUtcNow();
+            await db.AccountActionTokens
+                .Where(action => action.UserId == user.Id && action.Purpose == purpose && action.ConsumedAt == null)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(action => action.ConsumedAt, now)
+                    .SetProperty(action => action.TargetValue, action => "superseded:" + (action.TargetValue ?? "")),
+                    cancellationToken);
+            credential = new AccountActionToken
+            {
+                UserId = user.Id,
+                Purpose = purpose,
+                TokenHash = Hash(rawToken),
+                CreatedAt = now,
+                ExpiresAt = now.AddMinutes(10)
+            };
+            db.AccountActionTokens.Add(credential);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
         try
         {
             var baseUrl = configuration["AccountLinks:BaseUrl"] ?? "https://localhost";
             var link = $"{baseUrl.TrimEnd('/')}/admin-mfa?token={Uri.EscapeDataString(rawToken)}";
             await email.SendAsync(user.Email, "REQVIORA administrator MFA credential", link, cancellationToken);
+            logger.LogInformation("Administrator MFA credential accepted by email transport. Purpose={Purpose} CorrelationId={CorrelationId}",
+                purpose, HttpContext.TraceIdentifier);
         }
-        catch (Exception exception) when (exception is EmailDeliveryException or InvalidOperationException or SmtpException)
+        catch (Exception exception) when (exception is EmailDeliveryException or InvalidOperationException or SmtpException or OperationCanceledException)
         {
-            credential.ConsumedAt = clock.GetUtcNow();
-            await db.SaveChangesAsync(cancellationToken);
-            logger.LogError("Administrator MFA credential delivery failed. CorrelationId={CorrelationId}", HttpContext.TraceIdentifier);
+            // Retire the new credential even if the browser disconnects during submission.
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var failedAt = clock.GetUtcNow();
+            await db.AccountActionTokens.Where(action => action.Id == credential.Id && action.ConsumedAt == null)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(action => action.ConsumedAt, failedAt), cleanup.Token);
+            logger.LogWarning("Administrator MFA credential delivery failed. Purpose={Purpose} Reason={Reason} CorrelationId={CorrelationId}",
+                purpose, DeliveryReason(exception), HttpContext.TraceIdentifier);
         }
     }
+
+    private Task<bool> HasPendingRecoveryAsync(User user, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(user.MfaSecretProtected)) return Task.FromResult(false);
+        var binding = ProvisionBinding(user.MfaSecretProtected);
+        // The binding survives expiration and supersession. Only a new supervised
+        // recovery can replace a secret installed by incomplete recovery.
+        return db.AccountActionTokens.AnyAsync(action => action.UserId == user.Id &&
+            action.Purpose == AccountActionPurpose.AdminMfaRecovery &&
+            (action.TargetValue == binding || action.TargetValue == "superseded:" + binding), cancellationToken);
+    }
+
+    private static string ProvisionBinding(string protectedSecret) => "provisioned:" + Hash(protectedSecret);
+
+    private async Task<bool> LockUserAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        // All administrator credential state changes lock the same row first.
+        // A no-op update acquires the database write lock without revoking sessions.
+        var locked = await db.Users.Where(user => user.Id == userId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.SessionVersion, user => user.SessionVersion),
+                cancellationToken);
+        return locked == 1;
+    }
+
+    private async Task<bool> RefreshAfterLockAsync(AccountActionToken action, CancellationToken cancellationToken)
+    {
+        if (!await LockUserAsync(action.UserId, cancellationToken)) return false;
+        await db.Entry(action).ReloadAsync(cancellationToken);
+        await db.Entry(action.User).ReloadAsync(cancellationToken);
+        return db.Entry(action).State != EntityState.Detached && CheckCredentialState(action);
+    }
+
+    private static string DeliveryReason(Exception exception) => exception switch
+    {
+        EmailDeliveryException { ErrorCode: "SMTP_TIMEOUT" } => "smtp_timeout",
+        EmailDeliveryException delivery when delivery.ErrorCode.StartsWith("SMTP_", StringComparison.Ordinal) &&
+            int.TryParse(delivery.ErrorCode.AsSpan(5), out var status) && Enum.IsDefined((SmtpStatusCode)status) =>
+                $"smtp_status_{status}",
+        SmtpException smtp => $"smtp_status_{(int)smtp.StatusCode}",
+        InvalidOperationException => "smtp_configuration_or_state",
+        OperationCanceledException => "smtp_cancelled",
+        _ => "smtp_delivery_failed"
+    };
 
     private async Task<AccountActionToken?> FindCredentialAsync(string rawToken, CancellationToken cancellationToken)
     {
@@ -223,20 +308,26 @@ public sealed class AdminMfaController(
             .SingleOrDefaultAsync(candidate => candidate.TokenHash == tokenHash &&
                 (candidate.Purpose == AccountActionPurpose.AdminMfaEnrollment ||
                  candidate.Purpose == AccountActionPurpose.AdminMfaRecovery), cancellationToken);
+        return CheckCredentialState(action) ? action : null;
+    }
+
+    private bool CheckCredentialState(AccountActionToken? action)
+    {
         if (action is null || !action.IsActive(clock.GetUtcNow()) || action.AttemptCount >= 5)
         {
             var reason = action switch
             {
                 null => "unknown",
                 { AttemptCount: >= 5 } => "attempt_budget_exhausted",
-                { ConsumedAt: not null } => "consumed_or_superseded",
+                { ConsumedAt: not null, TargetValue: { } state } when state.StartsWith("superseded:", StringComparison.Ordinal) => "superseded",
+                { ConsumedAt: not null } => "consumed",
                 _ => "expired"
             };
             logger.LogWarning("Administrator MFA credential rejected: {Reason}. CorrelationId={CorrelationId}",
                 reason, HttpContext.TraceIdentifier);
-            return null;
+            return false;
         }
-        return action;
+        return true;
     }
 
     private async Task<User?> CurrentUserAsync(CancellationToken cancellationToken)
@@ -271,23 +362,4 @@ public sealed class AdminMfaController(
     private static string Hash(string value) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    private static string Base32(byte[] data)
-    {
-        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-        var output = new StringBuilder();
-        var buffer = 0;
-        var bits = 0;
-        foreach (var value in data)
-        {
-            buffer = (buffer << 8) | value;
-            bits += 8;
-            while (bits >= 5)
-            {
-                output.Append(alphabet[(buffer >> (bits - 5)) & 31]);
-                bits -= 5;
-            }
-        }
-        if (bits > 0) output.Append(alphabet[(buffer << (5 - bits)) & 31]);
-        return output.ToString();
-    }
 }

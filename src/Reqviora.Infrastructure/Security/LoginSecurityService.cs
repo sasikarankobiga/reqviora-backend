@@ -270,6 +270,26 @@ public sealed class LoginSecurityService(
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    public static string EncodeBase32(ReadOnlySpan<byte> data)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var output = new StringBuilder();
+        var buffer = 0;
+        var bits = 0;
+        foreach (var value in data)
+        {
+            buffer = (buffer << 8) | value;
+            bits += 8;
+            while (bits >= 5)
+            {
+                output.Append(alphabet[(buffer >> (bits - 5)) & 31]);
+                bits -= 5;
+            }
+        }
+        if (bits > 0) output.Append(alphabet[(buffer << (5 - bits)) & 31]);
+        return output.ToString();
+    }
+
     internal static string Totp(byte[] secret, long counter)
     {
         Span<byte> input = stackalloc byte[8];
