@@ -8,3 +8,5 @@ obj/
 .env
 TestResults/
 coverage/
+artifacts/
+__pycache__/

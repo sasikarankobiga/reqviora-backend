@@ -11,6 +11,76 @@ namespace Reqviora.Infrastructure.Tests;
 public sealed class LoginSecurityServiceTests
 {
     [Fact]
+    public void Base32_matches_an_independent_reference_across_1000_seeded_inputs()
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var random = new Random(6238);
+        for (var iteration = 0; iteration < 1000; iteration++)
+        {
+            var bytes = new byte[iteration % 65];
+            random.NextBytes(bytes);
+            var bits = string.Concat(bytes.Select(value => Convert.ToString(value, 2).PadLeft(8, '0')));
+            var expected = new string(bits.Chunk(5)
+                .Select(chunk => alphabet[Convert.ToInt32(new string(chunk).PadRight(5, '0'), 2)]).ToArray());
+            Assert.Equal(expected, LoginSecurityService.EncodeBase32(bytes));
+        }
+    }
+
+    [Theory]
+    [InlineData(89L, true)]
+    [InlineData(90L, false)]
+    public async Task Totp_accepts_only_adjacent_time_steps(long timestamp, bool accepted)
+    {
+        await using var database = await PersistenceDatabase.CreateAsync("sqlite");
+        await using var db = database.Open();
+        var protection = new EphemeralDataProtectionProvider();
+        var user = UserWithMfa(protection);
+        user.MfaSecretProtected = protection.CreateProtector("Reqviora.MfaSecret.v1")
+            .Protect(Convert.ToBase64String(Encoding.ASCII.GetBytes("12345678901234567890")));
+        var service = new LoginSecurityService(db, protection, new ConfigurationBuilder().Build(),
+            new FixedClock(DateTimeOffset.FromUnixTimeSeconds(timestamp)));
+        Assert.Equal(accepted, service.ValidateTotp(user, "287082"));
+        var wrongKey = new LoginSecurityService(db, new EphemeralDataProtectionProvider(),
+            new ConfigurationBuilder().Build(), new FixedClock(DateTimeOffset.FromUnixTimeSeconds(timestamp)));
+        Assert.Equal(LoginSecurityService.TotpValidationResult.SecretDecryptionFailed, wrongKey.CheckTotp(user, "287082"));
+    }
+
+    [Theory]
+    [InlineData(59L, "287082")]
+    [InlineData(1111111109L, "081804")]
+    [InlineData(1111111111L, "050471")]
+    [InlineData(1234567890L, "005924")]
+    [InlineData(2000000000L, "279037")]
+    [InlineData(20000000000L, "353130")]
+    public async Task Totp_matches_all_RFC6238_SHA1_vectors_at_six_digits(long timestamp, string expected)
+    {
+        await using var database = await PersistenceDatabase.CreateAsync("sqlite");
+        await using var db = database.Open();
+        var protection = new EphemeralDataProtectionProvider();
+        var user = UserWithMfa(protection);
+        user.MfaSecretProtected = protection.CreateProtector("Reqviora.MfaSecret.v1")
+            .Protect(Convert.ToBase64String(Encoding.ASCII.GetBytes("12345678901234567890")));
+        var service = new LoginSecurityService(db, protection, new ConfigurationBuilder().Build(),
+            new FixedClock(DateTimeOffset.FromUnixTimeSeconds(timestamp)));
+        Assert.Equal(LoginSecurityService.TotpValidationResult.Valid, service.CheckTotp(user, expected));
+    }
+
+    [Fact]
+    public async Task Unreadable_admin_secret_fails_login_closed_without_throwing()
+    {
+        await using var database = await PersistenceDatabase.CreateAsync("sqlite");
+        await using var db = database.Open();
+        var protection = new EphemeralDataProtectionProvider();
+        var user = UserWithMfa(protection);
+        user.MfaSecretProtected = "unreadable-protected-value";
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["Security:AdminEmails:0"] = user.Email }).Build();
+        var service = new LoginSecurityService(db, protection, configuration, TimeProvider.System);
+        Assert.False(await service.VerifyLoginOtpAsync(user, "local", "device", "123456", default));
+        Assert.Equal(LoginSecurityService.TotpValidationResult.SecretDecryptionFailed, service.CheckTotp(user, "123456"));
+    }
+
+    [Fact]
     public async Task Configured_admin_requires_mfa_enrollment_before_login()
     {
         await using var database = await PersistenceDatabase.CreateAsync("sqlite");
