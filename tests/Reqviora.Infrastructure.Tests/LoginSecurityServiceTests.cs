@@ -10,6 +10,41 @@ namespace Reqviora.Infrastructure.Tests;
 
 public sealed class LoginSecurityServiceTests
 {
+    [Theory]
+    [InlineData(59L, "287082")]
+    [InlineData(1111111109L, "081804")]
+    [InlineData(1111111111L, "050471")]
+    [InlineData(1234567890L, "005924")]
+    [InlineData(2000000000L, "279037")]
+    [InlineData(20000000000L, "353130")]
+    public async Task Totp_matches_all_RFC6238_SHA1_vectors_at_six_digits(long timestamp, string expected)
+    {
+        await using var database = await PersistenceDatabase.CreateAsync("sqlite");
+        await using var db = database.Open();
+        var protection = new EphemeralDataProtectionProvider();
+        var user = UserWithMfa(protection);
+        user.MfaSecretProtected = protection.CreateProtector("Reqviora.MfaSecret.v1")
+            .Protect(Convert.ToBase64String(Encoding.ASCII.GetBytes("12345678901234567890")));
+        var service = new LoginSecurityService(db, protection, new ConfigurationBuilder().Build(),
+            new FixedClock(DateTimeOffset.FromUnixTimeSeconds(timestamp)));
+        Assert.Equal(LoginSecurityService.TotpValidationResult.Valid, service.CheckTotp(user, expected));
+    }
+
+    [Fact]
+    public async Task Unreadable_admin_secret_fails_login_closed_without_throwing()
+    {
+        await using var database = await PersistenceDatabase.CreateAsync("sqlite");
+        await using var db = database.Open();
+        var protection = new EphemeralDataProtectionProvider();
+        var user = UserWithMfa(protection);
+        user.MfaSecretProtected = "unreadable-protected-value";
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["Security:AdminEmails:0"] = user.Email }).Build();
+        var service = new LoginSecurityService(db, protection, configuration, TimeProvider.System);
+        Assert.False(await service.VerifyLoginOtpAsync(user, "local", "device", "123456", default));
+        Assert.Equal(LoginSecurityService.TotpValidationResult.SecretDecryptionFailed, service.CheckTotp(user, "123456"));
+    }
+
     [Fact]
     public async Task Configured_admin_requires_mfa_enrollment_before_login()
     {

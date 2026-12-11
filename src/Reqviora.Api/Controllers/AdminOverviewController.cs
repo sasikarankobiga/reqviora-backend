@@ -7,11 +7,12 @@ using Microsoft.EntityFrameworkCore;
 using Reqviora.Api.Features.Administration;
 using Reqviora.Infrastructure.Persistence;
 using Reqviora.Infrastructure.Security;
+using Reqviora.Api.Configuration;
 
 namespace Reqviora.Api.Controllers;
 
 [ApiController]
-[Authorize]
+[Authorize(Policy = AuthorizationPolicies.Administrator)]
 [EnableRateLimiting("authentication")]
 [Route("api/admin")]
 public sealed class AdminOverviewController : ControllerBase
@@ -46,51 +47,10 @@ public sealed class AdminOverviewController : ControllerBase
         [FromBody] OverviewRequest request,
         CancellationToken cancellationToken)
     {
-        // 1. Resolve authenticated user
-        var userIdText =
-            User.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? User.FindFirstValue("sub");
-
-        if (!Guid.TryParse(userIdText, out var userId))
-        {
-            return Unauthorized();
-        }
-
-        // 2. Load user from database
-        var user = await _db.Users
-            .SingleOrDefaultAsync(
-                x => x.Id == userId,
-                cancellationToken);
-
-        if (user is null)
-        {
-            return Unauthorized();
-        }
-
-        // 3. Load admin allowlist from configuration
-        var adminEmails = _configuration
-            .GetSection("Security:AdminEmails")
-            .Get<string[]>() ?? Array.Empty<string>();
-
-        // 4. Verify admin access
-        if (!AdminOverviewAccess.IsEligible(
-                user, adminEmails))
-        {
-            return Forbid();
-        }
-
-        // 5. Require fresh MFA code
-        var code = request.Code?.Trim() ?? string.Empty;
-
-        if (code.Length != 6 ||
-            !code.All(c => c >= '0' && c <= '9') ||
-            !_security.ValidateOtp(user, code))
-        {
-            return Unauthorized(new
-            {
-                message = "Admin MFA verification failed."
-            });
-        }
+        var access = await AdminRequestGuard.CheckAsync(User, _db, _configuration,
+            _security, request.Code, cancellationToken);
+        if (access == AdminAccessStatus.Forbidden) return Forbid();
+        if (access != AdminAccessStatus.Allowed) return Unauthorized();
 
         // 6. Read-only system statistics
         var result = new OverviewResponse(

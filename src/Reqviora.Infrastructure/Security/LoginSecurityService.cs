@@ -6,6 +6,7 @@ using Reqviora.Application.Common.Interfaces;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Reqviora.Application.Features.Authentication.Interfaces;
 using Reqviora.Domain.Entities;
 using Reqviora.Infrastructure.Persistence;
@@ -17,7 +18,8 @@ public sealed class LoginSecurityService(
     IDataProtectionProvider protection,
     IConfiguration configuration,
     TimeProvider clock,
-    IEmailService? email = null) : ILoginSecurityService
+    IEmailService? email = null,
+    ILogger<LoginSecurityService>? logger = null) : ILoginSecurityService
 {
     private readonly IDataProtector _protector = protection.CreateProtector("Reqviora.MfaSecret.v1");
 
@@ -25,7 +27,7 @@ public sealed class LoginSecurityService(
 
     public async Task<bool> IsAdminAsync(User user, CancellationToken cancellationToken) =>
         (configuration.GetSection("Security:AdminEmails").Get<string[]>() ?? [])
-            .Contains(user.Email, StringComparer.OrdinalIgnoreCase) ||
+            .Any(email => string.Equals(email.Trim(), user.Email, StringComparison.OrdinalIgnoreCase)) ||
         (user.RoleId.HasValue && await db.Roles.AnyAsync(role => role.Id == user.RoleId.Value &&
             (role.Name.ToUpper() == "ADMIN" || role.Name.ToUpper() == "ADMINISTRATOR"), cancellationToken));
 
@@ -81,7 +83,7 @@ public sealed class LoginSecurityService(
             var now = clock.GetUtcNow();
             if (code.Length == 6 && code.All(char.IsAsciiDigit))
             {
-                var secret = Convert.FromBase64String(_protector.Unprotect(user.MfaSecretProtected));
+                if (!TryReadSecret(user, out var secret, out _)) return false;
                 var counter = now.ToUnixTimeSeconds() / 30;
                 for (var drift = -1; drift <= 1; drift++)
                 {
@@ -206,23 +208,49 @@ public sealed class LoginSecurityService(
         return true;
     }
 
-    public bool ValidateTotp(User user, string code)
+    public enum TotpValidationResult
     {
-        if (string.IsNullOrWhiteSpace(user.MfaSecretProtected) ||
-            code.Length != 6 || !code.All(char.IsAsciiDigit)) return false;
-        try
+        Valid, MissingSecret, InvalidCodeFormat, InvalidCode, SecretDecryptionFailed, InvalidSecretLength
+    }
+
+    public bool ValidateTotp(User user, string code) => CheckTotp(user, code) == TotpValidationResult.Valid;
+
+    // Retains the diagnostic API introduced on fix/admin-mfa-hardening-20261211.
+    // Results are internal-only; anonymous responses never distinguish these cases.
+    public TotpValidationResult CheckTotp(User user, string code)
+    {
+        if (string.IsNullOrWhiteSpace(user.MfaSecretProtected)) return TotpValidationResult.MissingSecret;
+        if (code.Length != 6 || !code.All(char.IsAsciiDigit)) return TotpValidationResult.InvalidCodeFormat;
+        if (TryReadSecret(user, out var secret, out var reason))
         {
-            var secret = Convert.FromBase64String(_protector.Unprotect(user.MfaSecretProtected));
             var counter = clock.GetUtcNow().ToUnixTimeSeconds() / 30;
             for (var drift = -1; drift <= 1; drift++)
                 if (CryptographicOperations.FixedTimeEquals(
                     Encoding.ASCII.GetBytes(Totp(secret, counter + drift)),
-                    Encoding.ASCII.GetBytes(code))) return true;
+                    Encoding.ASCII.GetBytes(code)))
+                {
+                    return TotpValidationResult.Valid;
+                }
+            return TotpValidationResult.InvalidCode;
         }
-        catch (CryptographicException)
+        return reason;
+    }
+
+    private bool TryReadSecret(User user, out byte[] secret, out TotpValidationResult reason)
+    {
+        secret = [];
+        reason = TotpValidationResult.SecretDecryptionFailed;
+        try
         {
-            return false;
+            secret = Convert.FromBase64String(_protector.Unprotect(user.MfaSecretProtected!));
+            if (secret.Length >= 20) return true;
+            reason = TotpValidationResult.InvalidSecretLength;
         }
+        catch (Exception exception) when (exception is CryptographicException or FormatException)
+        {
+            // Deliberately omit the exception and protected value from logs.
+        }
+        logger?.LogWarning("MFA secret rejected: {Reason}.", reason);
         return false;
     }
 
@@ -250,6 +278,6 @@ public sealed class LoginSecurityService(
         var hash = hmac.ComputeHash(input.ToArray());
         var offset = hash[^1] & 0x0f;
         var binary = ((hash[offset] & 0x7f) << 24) | (hash[offset + 1] << 16) | (hash[offset + 2] << 8) | hash[offset + 3];
-        return (binary % 1_000_000).ToString("D6");
+        return (binary % 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
     }
 }

@@ -169,40 +169,13 @@ public sealed class AdminBillingController(
         if (!environment.IsDevelopment())
             return StatusCode(503);
 
-        var subject = User.FindFirstValue(
-            ClaimTypes.NameIdentifier)
-            ?? User.FindFirstValue("sub");
-
-        if (!Guid.TryParse(subject, out var actorId))
-            return Unauthorized();
-
-        var admin = await db.Users
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                x => x.Id == actorId,
-                cancellationToken);
-
-        var allowedEmails = configuration
-            .GetSection("Security:AdminEmails")
-            .Get<string[]>() ?? [];
-
-        if (admin is null ||
-            admin.IsDisabled ||
-            !AdminOverviewAccess.IsEligible(
-                admin, allowedEmails))
+        var access = await AdminRequestGuard.CheckAsync(User, db, configuration,
+            security, code, cancellationToken);
+        return access switch
         {
-            return Forbid();
-        }
-
-        if (!security.ValidateTotp(
-            admin, code ?? string.Empty))
-        {
-            return Unauthorized(new
-            {
-                code = "admin_mfa_required"
-            });
-        }
-
-        return null;
+            AdminAccessStatus.Allowed => null,
+            AdminAccessStatus.Forbidden => Forbid(),
+            _ => Unauthorized(new { code = "admin_mfa_required" })
+        };
     }
 }

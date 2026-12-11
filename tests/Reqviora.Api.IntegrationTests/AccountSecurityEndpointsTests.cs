@@ -1131,6 +1131,113 @@ public sealed partial class AccountSecurityEndpointsTests
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
+    [Fact]
+    public async Task Database_role_administrator_can_pass_the_same_admin_guard_as_allowlisted_admin()
+    {
+        using var factory = new AccountApiFactory();
+        factory.EnableSeedMfa();
+        string key;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+            var role = new Role { Name = "Administrator" };
+            db.Roles.Add(role);
+            var user = db.Users.Single(candidate => candidate.Id == factory.User.Id);
+            user.RoleId = role.Id;
+            // Known public test-vector key, confined to this disposable database.
+            key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+            user.MfaSecretProtected = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector("Reqviora.MfaSecret.v1")
+                .Protect(Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes("12345678901234567890")));
+            db.SaveChanges();
+        }
+        using var client = factory.AuthenticatedClient(factory.ReadUser());
+        using var response = await client.PostAsJsonAsync("/api/admin/overview", new { code = Totp(key) });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Admin_enrollment_replacement_invalidates_old_QR_and_credential()
+    {
+        using var factory = new AccountApiFactory(admin: true);
+        factory.VerifySeedUser();
+        using var client = factory.CreateClient();
+        async Task<(string Token, string Secret)> Provision()
+        {
+            using var requested = await client.PostAsJsonAsync("/api/security/admin-mfa/bootstrap/request", new
+            { email = factory.User.Email, password = "Initial-Password-123!" });
+            Assert.Equal(HttpStatusCode.Accepted, requested.StatusCode);
+            var token = factory.Email.LastToken();
+            using var result = await client.PostAsJsonAsync("/api/security/admin-mfa/provision", new { token });
+            Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+            Assert.Contains("no-store", result.Headers.CacheControl!.ToString());
+            using var payload = JsonDocument.Parse(await result.Content.ReadAsStringAsync());
+            return (token, payload.RootElement.GetProperty("secret").GetString()!);
+        }
+        var old = await Provision();
+        var current = await Provision();
+        using var oldVerification = await client.PostAsJsonAsync("/api/security/admin-mfa/verify",
+            new { token = old.Token, code = Totp(old.Secret) });
+        Assert.Equal(HttpStatusCode.BadRequest, oldVerification.StatusCode);
+        using var oldProvision = await client.PostAsJsonAsync("/api/security/admin-mfa/provision", new { token = old.Token });
+        Assert.Equal(HttpStatusCode.BadRequest, oldProvision.StatusCode);
+        Assert.False(factory.ReadUser().MfaEnabled);
+        using var success = await client.PostAsJsonAsync("/api/security/admin-mfa/verify",
+            new { token = current.Token, code = Totp(current.Secret) });
+        Assert.Equal(HttpStatusCode.NoContent, success.StatusCode);
+        Assert.True(factory.ReadUser().MfaEnabled);
+    }
+
+    [Fact]
+    public async Task Enrollment_credential_cannot_activate_a_secret_replaced_outside_its_provision()
+    {
+        using var factory = new AccountApiFactory(admin: true);
+        factory.VerifySeedUser();
+        using var client = factory.CreateClient();
+        using var requested = await client.PostAsJsonAsync("/api/security/admin-mfa/bootstrap/request", new
+        { email = factory.User.Email, password = "Initial-Password-123!" });
+        var token = factory.Email.LastToken();
+        using var provision = await client.PostAsJsonAsync("/api/security/admin-mfa/provision", new { token });
+        Assert.Equal(HttpStatusCode.OK, provision.StatusCode);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ReqvioraDbContext>();
+            db.Users.Single(candidate => candidate.Id == factory.User.Id).MfaSecretProtected =
+                scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>().CreateProtector("Reqviora.MfaSecret.v1")
+                    .Protect(Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes("12345678901234567890")));
+            await db.SaveChangesAsync();
+        }
+        using var response = await client.PostAsJsonAsync("/api/security/admin-mfa/verify",
+            new { token, code = Totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.False(factory.ReadUser().MfaEnabled);
+    }
+
+    [Fact]
+    public async Task Admin_enrollment_has_shared_five_attempt_budget_and_requires_fresh_credential()
+    {
+        using var factory = new AccountApiFactory(admin: true);
+        factory.VerifySeedUser();
+        using var client = factory.CreateClient();
+        using var requested = await client.PostAsJsonAsync("/api/security/admin-mfa/bootstrap/request", new
+        { email = factory.User.Email, password = "Initial-Password-123!" });
+        var token = factory.Email.LastToken();
+        using var provision = await client.PostAsJsonAsync("/api/security/admin-mfa/provision", new { token });
+        using var payload = JsonDocument.Parse(await provision.Content.ReadAsStringAsync());
+        var secret = payload.RootElement.GetProperty("secret").GetString()!;
+        var nearby = Enumerable.Range(-3, 7).Select(drift => Totp(secret, drift)).ToHashSet();
+        var incorrect = Enumerable.Range(0, 10).Select(value => value.ToString("D6"))
+            .First(value => !nearby.Contains(value));
+        for (var i = 0; i < 5; i++)
+        {
+            using var failure = await client.PostAsJsonAsync("/api/security/admin-mfa/verify", new { token, code = incorrect });
+            Assert.Equal(HttpStatusCode.BadRequest, failure.StatusCode);
+        }
+        using var locked = await client.PostAsJsonAsync("/api/security/admin-mfa/verify", new { token, code = Totp(secret) });
+        Assert.Equal(HttpStatusCode.BadRequest, locked.StatusCode);
+        Assert.False(factory.ReadUser().MfaEnabled);
+    }
+
     private sealed class ProfileTestStorage : IFileStorageService
     {
         public Dictionary<string, byte[]> Objects { get; } = new();
@@ -1422,7 +1529,7 @@ public sealed partial class AccountSecurityEndpointsTests
         }
     }
 
-    private static string Totp(string base32)
+    private static string Totp(string base32, int drift = 0)
     {
         const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
         var buffer = 0;
@@ -1440,7 +1547,7 @@ public sealed partial class AccountSecurityEndpointsTests
             buffer &= (1 << bits) - 1;
         }
 
-        var counter = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
+        var counter = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30 + drift;
         Span<byte> input = stackalloc byte[8];
         System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(input, counter);
         using var hmac = new HMACSHA1(bytes.ToArray());
