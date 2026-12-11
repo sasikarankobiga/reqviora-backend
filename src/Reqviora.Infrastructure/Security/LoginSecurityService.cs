@@ -206,10 +206,21 @@ public sealed class LoginSecurityService(
         return true;
     }
 
-    public bool ValidateTotp(User user, string code)
+    public enum TotpValidationResult
     {
-        if (string.IsNullOrWhiteSpace(user.MfaSecretProtected) ||
-            code.Length != 6 || !code.All(char.IsAsciiDigit)) return false;
+        Valid, MissingSecret, InvalidCodeFormat, InvalidCode, SecretDecryptionFailed
+    }
+
+    public bool ValidateTotp(User user, string code) =>
+        CheckTotp(user, code) == TotpValidationResult.Valid;
+
+    // For server diagnostics only; never expose this result to anonymous clients.
+    public TotpValidationResult CheckTotp(User user, string code)
+    {
+        if (string.IsNullOrWhiteSpace(user.MfaSecretProtected))
+            return TotpValidationResult.MissingSecret;
+        if (code.Length != 6 || !code.All(char.IsAsciiDigit))
+            return TotpValidationResult.InvalidCodeFormat;
         try
         {
             var secret = Convert.FromBase64String(_protector.Unprotect(user.MfaSecretProtected));
@@ -217,13 +228,13 @@ public sealed class LoginSecurityService(
             for (var drift = -1; drift <= 1; drift++)
                 if (CryptographicOperations.FixedTimeEquals(
                     Encoding.ASCII.GetBytes(Totp(secret, counter + drift)),
-                    Encoding.ASCII.GetBytes(code))) return true;
+                    Encoding.ASCII.GetBytes(code))) return TotpValidationResult.Valid;
         }
-        catch (CryptographicException)
+        catch (Exception exception) when (exception is CryptographicException or FormatException)
         {
-            return false;
+            return TotpValidationResult.SecretDecryptionFailed;
         }
-        return false;
+        return TotpValidationResult.InvalidCode;
     }
 
     public async Task RecordAsync(User? user, string normalizedEmail, string ipAddress, string deviceId, bool succeeded,
