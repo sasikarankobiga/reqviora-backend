@@ -38,10 +38,9 @@ public sealed class LocalDevelopmentConfigurationTests
         using var launch = JsonDocument.Parse(File.ReadAllText(Path.Combine(root,
             "src/Reqviora.Api/Properties/launchSettings.json")));
         var profiles = launch.RootElement.GetProperty("profiles");
-        Assert.Equal("http://127.0.0.1:5265",
-            profiles.GetProperty("http").GetProperty("applicationUrl").GetString());
-
         var isolated = profiles.GetProperty("isolated-https");
+        Assert.Equal("http://127.0.0.1:5265",
+            profiles.GetProperty("protected-demo-http").GetProperty("applicationUrl").GetString());
         Assert.Equal("https://localhost:5266", isolated.GetProperty("applicationUrl").GetString());
         Assert.Equal("https://localhost:3011",
             isolated.GetProperty("environmentVariables").GetProperty("Cors__AllowedOrigins__0").GetString());
