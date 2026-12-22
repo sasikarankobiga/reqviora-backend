@@ -1,4 +1,4 @@
-﻿{
+{
   "$schema": "http://json.schemastore.org/launchsettings.json",
   "iisSettings": {
     "windowsAuthentication": false,
@@ -27,6 +27,18 @@
       "applicationUrl": "https://localhost:7224;http://127.0.0.1:5265",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    },
+    "isolated-https": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "launchBrowser": true,
+      "launchUrl": "swagger",
+      "applicationUrl": "https://localhost:5266",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "Cors__AllowedOrigins__0": "https://localhost:3011",
+        "AccountLinks__BaseUrl": "https://localhost:3011"
       }
     },
     "IIS Express": {
