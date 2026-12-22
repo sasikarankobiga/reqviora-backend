@@ -70,5 +70,7 @@ Remove-Variable existing -ErrorAction SilentlyContinue
 
 Write-Host 'Base configuration completed.' -ForegroundColor Green
 Write-Host 'Configure SMTP and AI credentials separately using the setup guides.'
-Write-Host 'Run RUN_BACKEND_WINDOWS.bat to start the API.'
-Write-Host 'Verify http://127.0.0.1:5265/health/ready'
+Write-Host 'Trust the local ASP.NET HTTPS development certificate once with: dotnet dev-certs https --trust'
+Write-Host 'Run RUN_BACKEND_WINDOWS.bat to start the isolated API on https://localhost:5266.'
+Write-Host 'Verify https://localhost:5266/health/ready'
+Write-Host 'This setup does not apply database migrations.'
