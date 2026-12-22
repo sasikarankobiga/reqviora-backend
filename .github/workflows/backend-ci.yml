@@ -2,7 +2,7 @@ name: Backend CI
 
 on:
   push:
-    branches: [main, develop, Kobiga, Rashmina, Varmitha, feature/kobiga-core-workflow, feature/kobiga-admin-completion]
+    branches: [main, develop, Kobiga, Rashmina, Varmitha, feature/kobiga-core-workflow, feature/kobiga-admin-completion, "fix/**"]
   pull_request:
     branches: [main, develop]
   workflow_dispatch:

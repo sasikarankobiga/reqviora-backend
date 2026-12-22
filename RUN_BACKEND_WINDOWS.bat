@@ -18,13 +18,19 @@ echo Restoring dependencies...
 dotnet restore Reqviora.sln
 if errorlevel 1 goto fail
 
-set ASPNETCORE_ENVIRONMENT=Development
+set "ASPNETCORE_ENVIRONMENT=Development"
+set "Cors__AllowedOrigins__0=https://localhost:3011"
+set "AccountLinks__BaseUrl=https://localhost:3011"
 
-echo Starting REQVIORA Backend...
-echo API: http://127.0.0.1:5265
-echo Readiness: http://127.0.0.1:5265/health/ready
+echo Starting REQVIORA Backend on the isolated development origin...
+echo API:       https://localhost:5266
+echo Liveness:  https://localhost:5266/health/live
+echo Readiness: https://localhost:5266/health/ready
+echo Frontend:  https://localhost:3011
+echo Protected demo ports 3001 and 5265 are not used.
+echo Existing user-secrets are preserved. This launcher does not apply migrations.
 
-dotnet run --project src/Reqviora.Api --no-launch-profile --urls http://127.0.0.1:5265
+dotnet run --project src/Reqviora.Api --no-launch-profile --urls https://localhost:5266
 
 if errorlevel 1 goto fail
 popd
@@ -32,7 +38,7 @@ exit /b 0
 
 :fail
 echo Backend startup failed.
-echo Check SDK, database and JWT configuration.
+echo Check the SDK, HTTPS development certificate, database configuration and JWT configuration.
 popd
 pause
 exit /b 1

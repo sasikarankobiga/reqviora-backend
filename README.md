@@ -38,7 +38,10 @@ dotnet user-secrets set "Jwt:Key" "<a-random-secret-with-at-least-32-characters>
 dotnet restore
 dotnet tool restore
 dotnet build
-dotnet run --project src/Reqviora.Api
+dotnet dev-certs https --trust
+$env:Cors__AllowedOrigins__0 = 'https://localhost:3011'
+$env:AccountLinks__BaseUrl = 'https://localhost:3011'
+dotnet run --project src/Reqviora.Api --no-launch-profile --urls https://localhost:5266
 ```
 
 You can alternatively set `ConnectionStrings__ReqvioraDatabase` as an environment variable.
@@ -46,9 +49,10 @@ You can alternatively set `ConnectionStrings__ReqvioraDatabase` as an environmen
 For a hosted Supabase database, copy the session-pooler connection details from
 the project's **Connect** panel, add `SSL Mode=Require`, and save the resulting
 Npgsql connection string in the same user-secret key. Do not commit the database
-password. The local Flutter origins `http://localhost:3000`,
-`http://127.0.0.1:3000`, `http://localhost:5310`, and
-`http://127.0.0.1:5310` are allowed in the Development environment.
+password. The connected local Flutter origin is
+`https://localhost:3011`, and the isolated API listens at
+`https://localhost:5266`. The older demo ports 3001 and 5265 are reserved
+and must not be used by the current local development launcher.
 
 ## Development endpoints
 
@@ -201,46 +205,46 @@ Blueprint schema, input pipeline, generation, and review checks run in .NET 10 C
 - Git
 - .NET SDK compatible with global.json
 - Authorized PostgreSQL database access
+- Trusted local HTTPS development certificates
 
 ### Clone and configure
 
-    git clone -b Kobiga https://github.com/sasikarankobiga/reqviora-backend.git
+    git clone https://github.com/sasikarankobiga/reqviora-backend.git
     cd reqviora-backend
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\SETUP_BACKEND_WINDOWS.ps1
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\SETUP_BACKEND_WINDOWS.ps1
 
-Enter an authorized database connection string when prompted.
-Existing local credentials are preserved.
-A JWT signing key is generated when missing.
+The setup script preserves existing local user-secrets. It does not print their
+values. Configure SMTP and AI credentials only through the documented local
+secret-store process when those providers are approved.
 
-Configure SMTP and AI credentials using the existing provider guides.
+Trust the local ASP.NET Core development certificate once:
 
-### Start the backend
+    dotnet dev-certs https --trust
 
-    .\RUN_BACKEND_WINDOWS.bat
+### Start the isolated backend
 
-API URL: http://127.0.0.1:5265
+    .\\RUN_BACKEND_WINDOWS.bat
 
-The default `http` launch profile uses the same API origin. Start the frontend at
-`http://127.0.0.1:58423`; this exact origin is allowed in Development and is the
-Development `AccountLinks:BaseUrl`. For another frontend port, override both CORS
-and account-link configuration through the environment or user secrets. Those
-overrides take precedence over the checked-in development defaults.
+API URL: `https://localhost:5266`
 
-An anonymous `GET /api/auth/browser/csrf` returns 401 until refresh and CSRF cookies
-exist. This is expected and must not be changed to bypass CSRF. Login requires a
-verified email, correct password and the emailed OTP (administrator accounts require
-their approved MFA). Keep Secure/HttpOnly cookies and production HTTPS requirements.
+Frontend origin: `https://localhost:3011`
+
+The launcher sets the matching Development CORS and account-link origins and
+does not apply EF or review-schema migrations. The protected demo ports 3001 and
+5265 remain reserved. Use the current frontend run guide for the trusted
+localhost certificate required by Flutter Web.
 
 ### Verify backend health
 
-    curl.exe -i http://127.0.0.1:5265/health/live
-    curl.exe -i http://127.0.0.1:5265/health/ready
+    curl.exe -i https://localhost:5266/health/live
+    curl.exe -i https://localhost:5266/health/ready
 
-Both endpoints should return HTTP 200.
+Both endpoints should return HTTP 200. A readiness failure must be investigated
+before running the frontend; do not bypass database or review-schema checks.
 
-Never commit actual credentials or user secrets.
-Database migrations require an authorized database.
+Never commit actual credentials or user secrets. Database migrations require an
+explicitly approved target and a verified backup.
 OCR live verification and production ClamAV activation remain deferred.
 Mandatory file security validation remains enabled.
-Payment remains in dummy mode for academic submission.
+Payment remains disabled until merchant approval and sandbox acceptance.
 Production hosting remains on hold.
