@@ -67,6 +67,14 @@ public sealed class AdminOverviewAccessTests
     }
 
     [Fact]
+    public void Disabled_account_must_be_rejected()
+    {
+        var user = CreateAdmin();
+        user.IsDisabled = true;
+        Assert.False(AdminOverviewAccess.IsEligible(user, [user.Email]));
+    }
+
+    [Fact]
     public void Missing_mfa_secret_must_be_rejected()
     {
         var user = CreateAdmin();

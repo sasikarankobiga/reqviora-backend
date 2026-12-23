@@ -12,7 +12,7 @@ public static class AdminOverviewAccess
         if (user is null)
             return false;
 
-        if (!user.EmailVerified)
+        if (user.IsDisabled || !user.EmailVerified)
             return false;
 
         if (!user.MfaEnabled)

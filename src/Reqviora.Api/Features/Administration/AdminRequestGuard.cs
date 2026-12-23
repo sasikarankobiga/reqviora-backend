@@ -46,12 +46,9 @@ public static class AdminRequestGuard
             return AdminAccessStatus.Unauthorized;
         }
 
-        var adminEmails = configuration
-            .GetSection("Security:AdminEmails")
-            .Get<string[]>() ?? [];
-
-        if (!AdminOverviewAccess.IsEligible(
-                user, adminEmails))
+        if (user.IsDisabled || !user.EmailVerified || !user.MfaEnabled ||
+            string.IsNullOrWhiteSpace(user.MfaSecretProtected) ||
+            !await security.IsAdminAsync(user, ct))
         {
             return AdminAccessStatus.Forbidden;
         }
@@ -66,7 +63,7 @@ public static class AdminRequestGuard
 
         try
         {
-            return security.ValidateOtp(user, otp)
+            return security.ValidateTotp(user, otp)
                 ? AdminAccessStatus.Allowed
                 : AdminAccessStatus.Unauthorized;
         }

@@ -139,6 +139,7 @@ public static class DependencyInjection
                                 user.Email,
                                 user.IsDisabled,
                                 user.MfaEnabled,
+                                user.EmailVerified,
                                 user.MfaSecretProtected,
                                 RoleName = user.RoleId == null ? null : db.Roles
                                     .Where(role => role.Id == user.RoleId)
@@ -179,10 +180,12 @@ public static class DependencyInjection
                             if (!string.IsNullOrWhiteSpace(state.RoleName) && !identity.HasClaim(ClaimTypes.Role, state.RoleName))
                                 identity.AddClaim(new Claim(ClaimTypes.Role, state.RoleName));
                             var adminEmails = configuration.GetSection("Security:AdminEmails").Get<string[]>() ?? [];
-                            if (adminEmails.Contains(state.Email, StringComparer.OrdinalIgnoreCase) &&
+                            if ((adminEmails.Any(email => string.Equals(email.Trim(), state.Email, StringComparison.OrdinalIgnoreCase)) ||
+                                 string.Equals(state.RoleName, "Admin", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(state.RoleName, "Administrator", StringComparison.OrdinalIgnoreCase)) &&
                                 !identity.HasClaim(ClaimTypes.Role, "Administrator"))
                                 identity.AddClaim(new Claim(ClaimTypes.Role, "Administrator"));
-                            if (state.MfaEnabled && !string.IsNullOrWhiteSpace(state.MfaSecretProtected) &&
+                            if (state.EmailVerified && state.MfaEnabled && !string.IsNullOrWhiteSpace(state.MfaSecretProtected) &&
                                 !identity.HasClaim(TokenClaimTypes.AdministratorMfa, "true"))
                                 identity.AddClaim(new Claim(TokenClaimTypes.AdministratorMfa, "true"));
                         }
