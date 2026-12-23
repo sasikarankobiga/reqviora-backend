@@ -4,13 +4,15 @@ Set-Location $PSScriptRoot
 $project = 'src/Reqviora.Api'
 
 function Set-LocalSecret {
-    param([string]$Name, [string]$Value)
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Value
+    )
 
-    @{ $Name = $Value } | ConvertTo-Json -Compress |
-        & dotnet user-secrets set --project $project
-
+    # Secret Manager takes a key and a value. Keep the value out of console output.
+    & dotnet user-secrets set $Name $Value --project $project
     if ($LASTEXITCODE -ne 0) {
-        throw "Configuration failed: $Name"
+        throw "Configuration failed for user secret: $Name"
     }
 }
 
@@ -18,7 +20,7 @@ Write-Host 'REQVIORA Backend Setup' -ForegroundColor Cyan
 
 & dotnet --version
 if ($LASTEXITCODE -ne 0) {
-    throw 'Install the SDK required by global.json.'
+    throw 'Install the SDK selected by global.json.'
 }
 
 & dotnet restore Reqviora.sln
@@ -28,11 +30,11 @@ if ($LASTEXITCODE -ne 0) {
 
 $existing = & dotnet user-secrets list --project $project
 if ($LASTEXITCODE -ne 0) {
-    throw 'Unable to read local configuration.'
+    throw 'Unable to read local user-secrets. Confirm UserSecretsId in the API project.'
 }
 
 if (-not ($existing -match '^ConnectionStrings:ReqvioraDatabase\s*=\s*\S')) {
-    $secure = Read-Host 'Enter authorized PostgreSQL connection string' -AsSecureString
+    $secure = Read-Host 'Enter the Supabase PostgreSQL session-pooler connection string (input hidden)' -AsSecureString
     $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 
     try {
@@ -45,10 +47,11 @@ if (-not ($existing -match '^ConnectionStrings:ReqvioraDatabase\s*=\s*\S')) {
     finally {
         [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
         Remove-Variable connection -ErrorAction SilentlyContinue
+        Remove-Variable secure -ErrorAction SilentlyContinue
     }
 }
 else {
-    Write-Host 'Existing database configuration preserved.'
+    Write-Host 'Existing database connection secret preserved.'
 }
 
 if (-not ($existing -match '^Jwt:Key\s*=\s*\S')) {
@@ -60,6 +63,7 @@ if (-not ($existing -match '^Jwt:Key\s*=\s*\S')) {
     }
     finally {
         $rng.Dispose()
+        [Array]::Clear($bytes, 0, $bytes.Length)
     }
 }
 else {
