@@ -43,8 +43,15 @@ dotnet user-secrets set "ConnectionStrings:ReqvioraDatabase" "<approved PostgreS
 dotnet user-secrets set "Jwt:Key" "<random secret of at least 32 characters>" --project src/Reqviora.Api
 ```
 
-For Supabase, use the session-pooler connection details from the project's
-Connect panel and require TLS. For SQL Server, set `Database:Provider` to
+For Supabase, use the shared **Session Pooler** connection details from the
+project's Connect panel. The setup script accepts the Dashboard's PostgreSQL
+URI (`postgresql://...`) and converts it locally to Npgsql's
+`Host=...;Port=...;Database=...;Username=...;Password=...` format. It also
+accepts an Npgsql keyword/value connection string directly. The shared Session
+Pooler uses port 5432; do not use the transaction pooler (port 6543) for this
+persistent backend. Password characters reserved by URI syntax must be
+percent-encoded in the copied URI. The secret is stored in .NET User Secrets;
+the raw value is not printed. For SQL Server, set `Database:Provider` to
 `SqlServer` and provide the corresponding ADO.NET connection string. See
 [DATABASE_CONFIGURATION.md](DATABASE_CONFIGURATION.md) for provider-specific
 examples and production rules.
